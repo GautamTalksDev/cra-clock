@@ -7,7 +7,7 @@ import { assess, validAware, vulnKey } from './assess.mjs';
 import { sbom, vex, issueBody, readState, summary, plain } from './outputs.mjs';
 import { badgeState, badgeSvg, badgeJson, readmeSnippet, BADGE_BRANCH } from './badge.mjs';
 import { createHash } from 'node:crypto';
-import { fenced } from './safe.mjs';
+import { fenced, httpsUrl } from './safe.mjs';
 
 export const VERSION = '1.0.0';
 const SKIP = new Set(['node_modules', '.git', 'vendor', 'dist', 'build', 'target', '.venv', 'venv', '__pycache__', '.next', '.terraform']);
@@ -175,7 +175,7 @@ export async function emitBadge(state, { outDir, branch, token, fetcher, log, ca
   const notes = [];
   const checkedAt = new Date(now).toISOString();
   const sha = /^[0-9a-f]{40}$/.test(env.GITHUB_SHA || '') ? env.GITHUB_SHA : '';
-  const runUrl = runUrlOf(env);
+  const runUrl = httpsUrl(runUrlOf(env)) || '';
   // Per-run details (time, commit, run) go in the commit message, not the image, so an unchanged result is not
   // committed again on every run.
   const svg = badgeSvg(state, { catalogVersion });

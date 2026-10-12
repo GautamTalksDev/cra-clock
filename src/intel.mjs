@@ -44,7 +44,9 @@ export async function osvBatch(components, fetcher = fetch) {
   for (let i = 0; i < components.length; i += 1000) {
     const chunk = components.slice(i, i + 1000);
     const j = await getJson(fetcher, OSV + '/querybatch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ queries: chunk.map((c) => ({ package: { purl: c.purl } })) }) });
-    (j.results || []).forEach((r, k) => { if (r.vulns && r.vulns.length) out.set(chunk[k].purl, r.vulns.map((v) => v.id)); });
+    // an answer without one result per component is a failed lookup, never "no advisories" for the ones it left out
+    if (!j || !Array.isArray(j.results) || j.results.length !== chunk.length) throw new Error('OSV.dev did not answer for every component, so the check is incomplete');
+    j.results.forEach((r, k) => { if (r.vulns && r.vulns.length) out.set(chunk[k].purl, r.vulns.map((v) => v.id)); });
   }
   return out;
 }

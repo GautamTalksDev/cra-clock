@@ -307,3 +307,44 @@ test('the page: the card is built with DOM APIs only and the CSP still lets noth
   assert.match(csp, /img-src 'self' data:;/);
   assert.match(readFileSync(join(HERE, '..', 'site', 'public', 'index.html'), 'utf8'), /<div class="r-share" id="rShare" hidden><\/div>/);
 });
+
+// ---------------------------------------------------------------- security review (12 Oct): a short OSV answer is a failed lookup
+
+test('security review: an OSV answer without a result for every component fails the check, never a clean badge', async () => {
+  const root = repo(CLEAN);
+  process.env.INPUT_BADGE = 'true';
+  for (const answer of [{ results: [] }, {}, { results: null }]) {
+    const { fetcher } = fake();
+    const short = async (url, init) => (String(url).endsWith('/querybatch') ? Response.json(answer) : fetcher(url, init));
+    await assert.rejects(run({ root, fetcher: short, log: () => {}, retryDelayMs: 0 }), /did not answer for every component/);
+    assert.ok(!existsSync(join(root, 'out', 'badge.json')) || readBadge(root).color !== 'brightgreen', JSON.stringify(answer));
+    await failureBadge({ root, fetcher, log: () => {}, now: NOW, env: {} });
+    assert.equal(readBadge(root).message, 'check failed, 12 Oct 2026');
+  }
+});
+
+test('security review: the run link in a badge commit message is validated like the rest of its provenance', async () => {
+  const s = badgeState({ lockfiles: 1, components: 3, exploited: 0, incomplete: 0, now: NOW });
+  const base = { GITHUB_REPOSITORY: 'o/r', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main', GITHUB_RUN_ID: '7', GITHUB_SHA: 'a'.repeat(40) };
+  const commitOf = async (env) => {
+    const g = github();
+    await emitBadge(s, { outDir: mkdtempSync(join(tmpdir(), 'cra-bm-')), branch: 'cra-clock-badge', token: 't', fetcher: fake({ gh: g.gh }).fetcher, log: () => {}, catalogVersion: '2026.10.09', now: NOW, env });
+    return g.writes.find((w) => w.path === '/repos/o/r/git/commits').body.message;
+  };
+  assert.match(await commitOf({ ...base, GITHUB_SERVER_URL: 'https://github.com' }), /\nRun: https:\/\/github\.com\/o\/r\/actions\/runs\/7$/);
+  for (const bad of ['https://github.com\nRun: https://evil.example', 'javascript:alert(1)//', 'http://github.com']) {
+    const m = await commitOf({ ...base, GITHUB_SERVER_URL: bad });
+    assert.ok(!m.includes('Run:') && !m.includes('evil') && !m.includes('javascript'), m);
+  }
+});
+
+test('security review: the page gets no share card from a short OSV answer, and none from a paged one', async () => {
+  const { osvAnswer } = await import('../site/public/sharecard.mjs');
+  for (const res of [{ results: [] }, {}, null, { results: [{ vulns: [] }] }, { results: [null, {}] }]) assert.throws(() => osvAnswer(res, 2), /did not answer for every component/);
+  assert.equal(osvAnswer({ results: [{}, { vulns: [{ id: 'X' }] }] }, 2).paged, false);
+  assert.equal(osvAnswer({ results: [{}, { vulns: [{ id: 'X' }], next_page_token: 'abc' }] }, 2).paged, true);
+  const landing = readFileSync(join(HERE, '..', 'site', 'public', 'landing.js'), 'utf8');
+  assert.match(landing, /osvAnswer\(res, checked\.length\)/, 'the page reads OSV through the check');
+  assert.match(landing, /truncated: [^\n]*\|\| paged/, 'a paged answer is an incomplete check: no card');
+  assert.equal(cardVerdict({ kevKnown: true, kevStale: false, catalogVersion: '2026.10.11', truncated: true, review: 0, exploitedComponents: 0, now: NOW }).ok, false);
+});

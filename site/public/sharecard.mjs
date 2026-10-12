@@ -33,6 +33,17 @@ export function cardVerdict({ kevKnown, kevStale, catalogVersion, truncated, rev
   return { ok: true, kind: exploitedComponents ? 'exploited' : 'clear' };
 }
 
+/**
+ * The OSV querybatch answer for `count` components: one result per component, or it throws (a missing result is a
+ * failed lookup, never "no advisories"). paged: some result says there are more advisories than this answer holds.
+ */
+export function osvAnswer(res, count) {
+  if (!res || !Array.isArray(res.results) || res.results.length !== count || res.results.some((r) => !r || typeof r !== 'object')) {
+    throw new Error('OSV.dev did not answer for every component');
+  }
+  return { results: res.results, paged: res.results.some((r) => !!r.next_page_token) };
+}
+
 const clip = (s, n) => { const a = Array.from(String(s)); return a.length <= n ? a.join('') : a.slice(0, n - 1).join('') + '\u2026'; };
 // Text from a lockfile or an advisory: no control, bidi or invisible characters on the card.
 const clean = (s, n) => clip(String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2028\u2029\u2060-\u2069\ufeff]/g, ' ').trim(), n);
