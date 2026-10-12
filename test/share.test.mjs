@@ -140,8 +140,8 @@ function github({ branchExists = false, same = null, refStatus = 200, defaultBra
   const gh = (method, path, body) => {
     if (method === 'GET' && path === '/repos/o/r') return Response.json({ default_branch: defaultBranch });
     if (method === 'GET' && path === '/repos/o/r/git/ref/heads/cra-clock-badge') return branchExists ? Response.json({ object: { sha: parent } }) : new Response('{}', { status: 404 });
-    if (method === 'GET' && path === `/repos/o/r/git/commits/${parent}`) return Response.json({ tree: { sha: 't'.repeat(40) } });
-    if (method === 'GET' && path === `/repos/o/r/git/trees/${'t'.repeat(40)}`) return Response.json({ tree: same ? same.map((f) => ({ path: f.path, sha: blobSha(f.content) })) : [{ path: 'badge.svg', sha: 'old' }] });
+    if (method === 'GET' && path === `/repos/o/r/git/commits/${parent}`) return Response.json({ tree: { sha: 'e'.repeat(40) } });
+    if (method === 'GET' && path === `/repos/o/r/git/trees/${'e'.repeat(40)}`) return Response.json({ tree: same ? same.map((f) => ({ path: f.path, sha: blobSha(f.content) })) : [{ path: 'badge.svg', sha: 'old' }] });
     writes.push({ method, path, body });
     if (path === '/repos/o/r/git/trees') return Response.json({ sha: 'n'.repeat(40) });
     if (path === '/repos/o/r/git/commits') return Response.json({ sha: 'c'.repeat(40) });
@@ -166,7 +166,7 @@ test('publishing updates the branch without force, and skips an unchanged badge'
   const g = github({ branchExists: true });
   await publishBadge(fake({ gh: g.gh }).fetcher, 't', 'o/r', 'cra-clock-badge', FILES, 'm');
   assert.deepEqual(g.writes.map((w) => `${w.method} ${w.path}`), ['POST /repos/o/r/git/trees', 'POST /repos/o/r/git/commits', 'PATCH /repos/o/r/git/refs/heads/cra-clock-badge']);
-  assert.equal(g.writes[0].body.base_tree, 't'.repeat(40), 'other files on the branch are kept');
+  assert.equal(g.writes[0].body.base_tree, 'e'.repeat(40), 'other files on the branch are kept');
   assert.deepEqual(g.writes[1].body.parents, ['b'.repeat(40)]);
   assert.equal(g.writes[2].body.force, false);
   const same = github({ branchExists: true, same: FILES });
