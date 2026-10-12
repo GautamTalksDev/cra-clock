@@ -25,6 +25,7 @@
       <li>Package names and versions (as package URLs, for example <code>pkg:npm/lodash@4.17.20</code>) are sent to <a href="https://osv.dev">OSV.dev</a>, run by Google, to find advisories for those exact versions.</li>
       <li>CVE ids from those advisories are sent to <a href="https://www.first.org/epss/">FIRST's EPSS API</a> to get exploitation probabilities.</li>
       <li>Those services receive your IP address and browser details like any web request, under their own privacy policies.</li>
+      <li>The share card is drawn in your browser from the result on the page and saved from it as a file. It is never uploaded and makes no request. It shows counts, the date and the KEV catalog version, and package names only if you tick the box. Posting it is up to you.</li>
     </ul>
     <h2>The KEV mirror</h2>
     <p>The page reads <code>/kev.json</code> from this site. That is a copy of the CVE ids in CISA's Known Exploited Vulnerabilities catalog, plus the public catalog fields (CVE id, vendor, product, date added and whether ransomware use is known) of the newest entries shown on the live board. It is fetched by our server (a Cloudflare Worker) and cached for up to six hours, because cisa.gov does not allow browsers to fetch it directly. Nothing about your visit or your scan is sent to it.</p>
@@ -34,6 +35,7 @@
     <p>The site is served by Cloudflare, which processes standard request data (such as IP addresses) to deliver and protect it. The site's own code adds no logging or tracking.</p>
     <h2>The GitHub Action</h2>
     <p>The Action runs in your own CI. It sends package URLs to OSV.dev, CVE ids to FIRST EPSS, and downloads the CISA KEV catalog. Your source code and lockfile contents are not sent anywhere, and nothing is sent to us.</p>
+    <p>The README badge is opt-in. With <code>badge-branch</code> set, the Action commits <code>badge.svg</code> and <code>badge.json</code> (counts and a date, no package names) to that branch of your own repository. A README then loads the image from GitHub; nothing goes to us. If you use shields.io to style it, shields.io fetches <code>badge.json</code> and so learns your repository name and the badge text.</p>
     <h2>Contact</h2>
     <p><a href="mailto:security@gautamkhosla.com">security@gautamkhosla.com</a></p>
   </section>

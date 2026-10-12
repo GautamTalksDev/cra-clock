@@ -175,7 +175,9 @@ export async function emitBadge(state, { outDir, branch, token, fetcher, log, ca
   const checkedAt = new Date(now).toISOString();
   const sha = /^[0-9a-f]{40}$/.test(env.GITHUB_SHA || '') ? env.GITHUB_SHA : '';
   const runUrl = runUrlOf(env);
-  const svg = badgeSvg(state, { checkedAt, sha, runUrl, catalogVersion });
+  // Per-run details (time, commit, run) go in the commit message, not the image, so an unchanged result is not
+  // committed again on every run.
+  const svg = badgeSvg(state, { catalogVersion });
   const json = badgeJson(state);
   try {
     mkdirSync(outDir, { recursive: true });

@@ -8,7 +8,7 @@
 SBOM, checks every component against OSV, CISA's Known Exploited Vulnerabilities catalog and FIRST EPSS, and the moment
 something you ship is actively exploited it opens an issue with the Article 14 deadlines and pre-filled ENISA drafts.
 
-[Website](https://craclock.gautamkhosla.com) · [Install](#install) · [What it does](#what-it-does) · [Outputs](#outputs) · [Security](SECURITY.md) · [CRA primer](docs/CRA.md)
+[Website](https://craclock.gautamkhosla.com) · [Install](#install) · [What it does](#what-it-does) · [Outputs](#outputs) · [README badge](#readme-badge) · [Security](SECURITY.md) · [CRA primer](docs/CRA.md)
 
 [![ci](https://github.com/GautamTalksDev/cra-clock/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/GautamTalksDev/cra-clock/actions/workflows/ci.yml) [![release](https://img.shields.io/github/v/release/GautamTalksDev/cra-clock)](https://github.com/GautamTalksDev/cra-clock/releases) [![GitHub Marketplace](https://img.shields.io/badge/GitHub%20Marketplace-CRA%20Clock-blue?logo=github)](https://github.com/marketplace/actions/cra-clock) [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
@@ -117,6 +117,8 @@ flowchart LR
   from when you became aware, so the early warning draft says "Detected by CRA Clock" and asks you to edit the time if you
   knew earlier. Only issues opened by a bot (the workflow token) or by the token's own account are believed.
 - **De-duplicated**: one finding per component and CVE, however many advisory ids describe it.
+- **Shareable inside the team**: each issue ends with the clock in five lines (component, CVE, detection time, both
+  deadlines and the caveat) in a code block, ready to paste into a chat or an incident channel.
 - **Never silently clean**: if OSV advisory details or EPSS scores cannot be fetched, the advisory is marked
   `intel-incomplete`, listed in the job summary for manual review, and the job fails unless `allow-incomplete-intel: true`.
   If the CISA KEV catalog cannot be read, or comes back empty, the report says "Could not confirm exploitation status"
@@ -131,8 +133,10 @@ flowchart LR
 | `cra-clock/vex.cdx.json` | CycloneDX 1.6 VEX: each vulnerability, affected components, KEV and EPSS evidence |
 | `cra-clock/report.md` | The job summary (also written to the GitHub step summary) |
 | Issues labelled `cra-clock` | One per actively exploited vulnerability, with deadlines and drafts |
+| `cra-clock/badge.svg`, `cra-clock/badge.json` | Only with `badge: true` or `badge-branch`: the [README badge](#readme-badge) |
 
-Step outputs: `components`, `exploited`, `likely`, `intel-incomplete`, `kev-status`, `sbom`, `vex`. When the KEV catalog
+Step outputs: `components`, `exploited`, `likely`, `intel-incomplete`, `kev-status`, `sbom`, `vex`, and with the badge on,
+`badge-state`, `badge-message`, `badge-svg`, `badge-json`. When the KEV catalog
 cannot be read, `exploited` is the word `unknown` (not `0`) and `kev-status` is `unknown`; otherwise `kev-status` is `ok`.
 
 ## Inputs
@@ -146,16 +150,81 @@ cannot be read, `exploited` is the word `unknown` (not `0`) and `kev-status` is 
 | `epss-threshold` | `0.1` | A number from 0 to 1; EPSS at or above this is "likely". `0` is allowed. Anything else is an error |
 | `allow-incomplete-intel` | `false` | `true` lets the job pass when some advisories could not be fully checked (they are still listed) |
 | `output-dir` | `cra-clock` | Where files are written |
+| `badge` | `false` | `true` or `false`. Write `badge.svg` and `badge.json` to `output-dir` and set the `badge-*` outputs. No extra permission |
+| `badge-branch` | empty | Opt-in. Commit the badge to this branch so a README can show it. Must start with `cra-clock`. Needs `contents: write`. See [README badge](#readme-badge) |
 
 Exit codes: `0` clean, `1` a `fail-on` condition or incomplete intelligence, `2` invalid input or an outage
 (for example, the CISA KEV catalog could not be downloaded, or came back empty; the SBOM, VEX and a report that says
 "Could not confirm exploitation status" are still written).
+
+## README badge
+
+Opt-in. The badge says what the last check found, with its date, and nothing else:
+
+| The check | The badge |
+|---|---|
+| Complete, nothing in CISA KEV | `CRA Clock: no actively exploited components, checked 12 Oct 2026` |
+| A shipped component is in CISA KEV | `CRA Clock: 1 actively exploited vulnerability, checked 12 Oct 2026` |
+| Some advisories could not be fully checked | `CRA Clock: 3 advisories need manual review, checked 12 Oct 2026` |
+| The KEV catalog could not be read | `CRA Clock: exploitation status unknown, 12 Oct 2026` |
+| No lockfiles, or no components in them | `CRA Clock: no lockfiles found, 12 Oct 2026` |
+| The run failed (for example, OSV was down) | `CRA Clock: check failed, 12 Oct 2026` |
+
+Only the first is green. A failed or incomplete check never reads as clean, and a run that fails outright replaces the
+badge with "check failed", so an old clean result is not left standing. It never says "safe".
+
+**Files only, no extra permission.** `badge: true` writes `badge.svg` and `badge.json` (the shields.io endpoint
+format) to `output-dir` and sets the `badge-*` outputs, for your own steps to use.
+
+**On your README.** A README can only show an image it can fetch, so this part writes to the repository, and only if
+you ask for it:
+
+```yaml
+permissions: { contents: write, issues: write }   # contents: write only for badge-branch
+# ...
+      - uses: GautamTalksDev/cra-clock@v1
+        with:
+          product-name: Acme Router
+          badge-branch: cra-clock-badge
+```
+
+- The Action commits `badge.svg` and `badge.json` to that branch (it creates it if needed) through the GitHub API, and
+  nothing else: no other file and no other branch. The name must start with `cra-clock`, so it can never be `main` or a
+  branch with your code. Anything else on that branch is kept. Nothing is committed when the badge has not changed,
+  so the branch moves about once a day, when the date on the badge does.
+- It is updated only by runs on your default branch (push, schedule or manual), never by pull requests, so a branch or
+  a fork cannot put its own result on your README.
+- `contents: write` lets the workflow token push to any branch of the repository for the length of the job. If you
+  would rather not grant that, use `badge: true` without `badge-branch`.
+- If publishing is refused (403), the job summary says so and the run does not fail.
+
+The job summary prints the Markdown for your README:
+
+```markdown
+[![CRA Clock](https://raw.githubusercontent.com/OWNER/REPO/cra-clock-badge/badge.svg)](https://github.com/OWNER/REPO/commits/cra-clock-badge)
+```
+
+What it reveals: the image is a file in your own public repository, served by GitHub; nothing goes to CRA Clock or
+anyone else. It links to the branch's commits: each one is made by a run, with the run's link and the commit it checked
+in its message, so anyone can check a badge against the run that made it (`badge.svg` names the KEV catalog version in
+its description). A private repository's files are not public, so this works for public repositories only. To use shields.io
+styling instead, point its endpoint badge at `https://raw.githubusercontent.com/OWNER/REPO/cra-clock-badge/badge.json`;
+shields.io then fetches that file, so it learns your repository name and the badge text, both already public.
+
+The date only moves while the workflow runs. GitHub stops scheduled workflows in a repository with no activity for 60
+days; the badge then keeps its last date, which is why the date is on it.
 
 ## Try it without installing
 
 The [website](https://craclock.gautamkhosla.com) scans a lockfile in your browser with the same parsers and tiers. The
 lockfile never leaves your browser: only package names and versions are sent to OSV.dev, and only CVE ids to FIRST.
 Click "Try a vulnerable demo project" to see a Java service still shipping Log4Shell (disclosed December 2021) light up.
+
+After a complete check the page offers a share card: "0 actively exploited components in my lockfile, checked
+12 Oct 2026 against the CISA KEV catalog ..." (or how many are), drawn in your browser and saved straight from it,
+nothing uploaded. It shows counts, the date and the KEV catalog version; package names only if you tick the box. There
+is no card when the check was incomplete (the KEV catalog could not be read or is more than 14 days old, not every
+component was checked, or an advisory needs manual review), because it could read as a clean result.
 
 ## Develop
 

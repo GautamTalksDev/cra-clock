@@ -206,6 +206,14 @@ test('a refused publish (403) is a note in the summary, not a failed job', async
   assert.ok(!/\u200b/.test(rep.split('### README badge')[1]), 'no zero-width characters in the snippet');
 });
 
+test('the same result on the same day is the same badge, whichever run made it, so it is not committed again', async () => {
+  const s = badgeState({ lockfiles: 1, components: 3, exploited: 0, incomplete: 0, now: NOW });
+  const outA = mkdtempSync(join(tmpdir(), 'cra-ba-')), outB = mkdtempSync(join(tmpdir(), 'cra-bb-'));
+  await emitBadge(s, { outDir: outA, branch: '', fetcher: null, log: () => {}, catalogVersion: '2026.10.09', now: NOW, env: { GITHUB_RUN_ID: '1', GITHUB_SHA: 'a'.repeat(40) } });
+  await emitBadge(s, { outDir: outB, branch: '', fetcher: null, log: () => {}, catalogVersion: '2026.10.09', now: NOW + 6 * 3600_000 - 1, env: { GITHUB_RUN_ID: '2', GITHUB_SHA: 'b'.repeat(40) } });
+  for (const f of ['badge.svg', 'badge.json']) assert.equal(readFileSync(join(outA, f), 'utf8'), readFileSync(join(outB, f), 'utf8'), f);
+});
+
 // ---------------------------------------------------------------- the clock, shareable inside the team
 
 test('the issue has a five-line clock snippet to share, inside a code fence', () => {
