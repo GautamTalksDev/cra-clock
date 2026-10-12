@@ -6,7 +6,7 @@ branding:
   color: red
 inputs:
   github-token:
-    description: Token used to open and update CRA Clock issues (needs issues:write). Defaults to the workflow token.
+    description: Token used to open and update CRA Clock issues (needs issues:write) and, only if badge-branch is set, to commit the badge (needs contents:write). Defaults to the workflow token.
     default: ${{ github.token }}
   product-name:
     description: Product name used in reports and ENISA drafts. Defaults to the repository name.
@@ -29,6 +29,12 @@ inputs:
   output-dir:
     description: Where sbom.cdx.json, vex.cdx.json and report.md are written.
     default: cra-clock
+  badge:
+    description: "true or false. Also write badge.svg and badge.json (shields.io endpoint format) to output-dir and set the badge-* outputs. Needs no extra permission. Off by default."
+    default: 'false'
+  badge-branch:
+    description: "Opt-in, and the only input that writes to the repository: commit badge.svg and badge.json to this branch (created if missing) so a README can show them. Must start with cra-clock, for example cra-clock-badge. Needs contents:write. Updated only from the default branch, never from pull requests. Empty by default."
+    default: ''
 outputs:
   components: { description: Number of components found }
   exploited: { description: "Number of actively exploited vulnerabilities (CISA KEV), or the word unknown when the KEV catalog could not be read" }
@@ -37,6 +43,10 @@ outputs:
   kev-status: { description: "ok, or unknown when the CISA KEV catalog could not be read or was empty (exploitation status could not be confirmed; the job exits 2)" }
   sbom: { description: Path to the CycloneDX 1.6 SBOM }
   vex: { description: Path to the CycloneDX 1.6 VEX }
+  badge-state: { description: "With badge or badge-branch: clear, exploited, review, unknown, no-lockfiles, no-components or failed. Only clear is a complete check that found nothing actively exploited" }
+  badge-message: { description: "With badge or badge-branch: the badge text, for example: no actively exploited components, checked 12 Oct 2026" }
+  badge-svg: { description: With badge or badge-branch, the path to badge.svg }
+  badge-json: { description: With badge or badge-branch, the path to badge.json }
 runs:
   using: node24
   main: src/main.mjs

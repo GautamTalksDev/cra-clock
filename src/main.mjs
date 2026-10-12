@@ -5,6 +5,9 @@ import { isLockfileName, parseFile, dedupe } from './lockfiles.mjs';
 import { osvBatch, osvDetails, kev, epss } from './intel.mjs';
 import { assess, validAware, vulnKey } from './assess.mjs';
 import { sbom, vex, issueBody, readState, summary, plain } from './outputs.mjs';
+import { badgeState, badgeSvg, badgeJson, readmeSnippet, BADGE_BRANCH } from './badge.mjs';
+import { createHash } from 'node:crypto';
+import { fenced } from './safe.mjs';
 
 export const VERSION = '1.0.0';
 const SKIP = new Set(['node_modules', '.git', 'vendor', 'dist', 'build', 'target', '.venv', 'venv', '__pycache__', '.next', '.terraform']);
@@ -53,7 +56,12 @@ export function readInputs() {
     if (v !== 'true' && v !== 'false') throw new Error(`${name} must be true or false (got "${v.slice(0, 40)}")`);
     return v === 'true';
   };
-  return { epssThreshold: t, failOn, openIssues: bool('open-issues', 'true'), allowIncompleteIntel: bool('allow-incomplete-intel', 'false') };
+  const badgeBranch = input('badge-branch', '');
+  if (badgeBranch && !BADGE_BRANCH.test(badgeBranch)) throw new Error(`badge-branch must start with cra-clock and use only letters, digits, . _ - (got "${badgeBranch.slice(0, 40)}")`);
+  return {
+    epssThreshold: t, failOn, openIssues: bool('open-issues', 'true'), allowIncompleteIntel: bool('allow-incomplete-intel', 'false'),
+    badge: bool('badge', 'false') || !!badgeBranch, badgeBranch,
+  };
 }
 
 async function gh(fetcher, token, method, path, body) {
@@ -113,6 +121,98 @@ export async function syncIssues(token, repo, findings, opts, fetcher = fetch) {
   return out;
 }
 
+/** the git blob id of a text, so an unchanged badge is not committed again */
+export const blobSha = (text) => createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest('hex');
+
+/**
+ * Whether this run may update the badge branch: never from a pull request, only from the default branch, so a branch or
+ * a pull request can never put its own result on the README.
+ */
+export async function badgeTarget(fetcher, token, repo, env = process.env) {
+  if (/^pull_request/.test(env.GITHUB_EVENT_NAME || '')) return { skip: 'pull request runs never update the badge' };
+  let def = null;
+  try { const ev = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')); def = ev && ev.repository && ev.repository.default_branch; } catch {}
+  if (typeof def !== 'string' || !def) { try { def = (await gh(fetcher, token, 'GET', `/repos/${repo}`)).default_branch; } catch {} }
+  if (typeof def !== 'string' || !def) return { skip: 'the default branch could not be determined' };
+  if (env.GITHUB_REF !== `refs/heads/${def}`) return { skip: `the badge is only updated from ${def}` };
+  return { ok: true };
+}
+
+/**
+ * Commit badge.svg and badge.json to `branch` (created if missing) with the Git Data API. Only that branch is ever
+ * written, and only those two files; anything else on it is kept. Nothing is committed when both files are unchanged.
+ */
+export async function publishBadge(fetcher, token, repo, branch, files, message) {
+  if (!BADGE_BRANCH.test(branch)) throw new Error('refusing to write to ' + branch);
+  for (let attempt = 0; ; attempt++) {
+    let ref = null;
+    try { ref = await gh(fetcher, token, 'GET', `/repos/${repo}/git/ref/heads/${branch}`); } catch (e) { if (e.status !== 404) throw e; }
+    let parent = null, baseTree = null;
+    if (ref) {
+      parent = ref.object && ref.object.sha;
+      if (!/^[0-9a-f]{40}$/.test(String(parent))) throw new Error('unexpected answer for the badge branch');
+      baseTree = (await gh(fetcher, token, 'GET', `/repos/${repo}/git/commits/${parent}`)).tree.sha;
+      const have = new Map(((await gh(fetcher, token, 'GET', `/repos/${repo}/git/trees/${baseTree}`)).tree || []).map((e) => [e.path, e.sha]));
+      if (files.every((f) => have.get(f.path) === blobSha(f.content))) return { unchanged: true };
+    }
+    const tree = await gh(fetcher, token, 'POST', `/repos/${repo}/git/trees`, { ...(baseTree ? { base_tree: baseTree } : {}), tree: files.map((f) => ({ path: f.path, mode: '100644', type: 'blob', content: f.content })) });
+    const commit = await gh(fetcher, token, 'POST', `/repos/${repo}/git/commits`, { message, tree: tree.sha, parents: parent ? [parent] : [] });
+    try {
+      if (ref) await gh(fetcher, token, 'PATCH', `/repos/${repo}/git/refs/heads/${branch}`, { sha: commit.sha, force: false });
+      else await gh(fetcher, token, 'POST', `/repos/${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: commit.sha });
+      return { committed: commit.sha, created: !ref };
+    } catch (e) {
+      if (e.status !== 422 || attempt > 0) throw e; // another run moved the branch first: start again once from its new head
+    }
+  }
+}
+
+const runUrlOf = (env = process.env) => (env.GITHUB_SERVER_URL && env.GITHUB_REPOSITORY && env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}` : '');
+
+/** write the badge files and, with badge-branch, publish them; returns notes for the summary (and the README snippet) and never throws */
+export async function emitBadge(state, { outDir, branch, token, fetcher, log, catalogVersion, now = Date.now(), env = process.env }) {
+  const notes = [];
+  const checkedAt = new Date(now).toISOString();
+  const sha = /^[0-9a-f]{40}$/.test(env.GITHUB_SHA || '') ? env.GITHUB_SHA : '';
+  const runUrl = runUrlOf(env);
+  const svg = badgeSvg(state, { checkedAt, sha, runUrl, catalogVersion });
+  const json = badgeJson(state);
+  try {
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(join(outDir, 'badge.svg'), svg);
+    writeFileSync(join(outDir, 'badge.json'), json);
+  } catch (e) { notes.push(`The badge files could not be written: ${String(e && e.message).slice(0, 120)}`); }
+  setOutput('badge-state', state.state); setOutput('badge-message', state.message);
+  setOutput('badge-svg', join(outDir, 'badge.svg')); setOutput('badge-json', join(outDir, 'badge.json'));
+  let snippet = null;
+  const done = () => ({ notes, snippet });
+  if (!branch) return done();
+  const repo = env.GITHUB_REPOSITORY || '';
+  if (!token || !/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(repo)) { notes.push('The badge was not published: no token or repository in this run.'); return done(); }
+  try {
+    const target = await badgeTarget(fetcher, token, repo, env);
+    if (!target.ok) { notes.push(`The badge was not published: ${target.skip}.`); return done(); }
+    const message = `CRA Clock badge: ${state.message}\n\nChecked ${checkedAt}${sha ? ' at ' + sha : ''}.${runUrl ? '\nRun: ' + runUrl : ''}`;
+    const r = await publishBadge(fetcher, token, repo, branch, [{ path: 'badge.svg', content: svg }, { path: 'badge.json', content: json }], message);
+    snippet = readmeSnippet(repo, branch);
+    notes.push(r.unchanged ? `The badge on ${branch} already says: ${state.message}.` : `Badge published to ${branch}: ${state.message}.`);
+  } catch (e) {
+    const msg = e && e.status === 403 ? `The badge was not published: GitHub returned 403. Publishing to ${branch} needs contents: write.` : `The badge was not published: ${String(e && e.message).slice(0, 160)}`;
+    notes.push(msg);
+    log(annotation('warning', msg, 400));
+  }
+  return done();
+}
+
+/** after a run that failed outright: a "check failed" badge, so the last good result is never left standing */
+export async function failureBadge({ root = process.env.GITHUB_WORKSPACE || process.cwd(), fetcher = fetch, log = console.log, now = Date.now(), env = process.env } = {}) {
+  let branch = '', on = false;
+  try { branch = input('badge-branch', ''); on = !!branch || input('badge', 'false').toLowerCase() === 'true'; } catch { return { notes: [], snippet: null }; }
+  if (branch && !BADGE_BRANCH.test(branch)) branch = '';
+  if (!on) return { notes: [], snippet: null };
+  return emitBadge(badgeState({ failed: true, now }), { outDir: join(root, input('output-dir', 'cra-clock')), branch, token: input('github-token'), fetcher, log, now, env });
+}
+
 export const FORK_NOTE = 'CRA Clock could not open or update issues (GitHub returned 403). This is expected on pull requests from forks, where the workflow token is read-only. Findings are in this summary only. Set open-issues: false for pull_request events, and let the push or schedule run open the issues.';
 export const KEV_NOTE = 'Could not confirm exploitation status: the CISA KEV catalog could not be read, or it came back empty. This is not a clean result. Re-run the job, or check each advisory against the CISA KEV catalog by hand.';
 
@@ -151,7 +251,16 @@ export async function run({ root = process.env.GITHUB_WORKSPACE || process.cwd()
   }
   // with the KEV catalog unknown every advisory is incomplete; the summary already says so, and allow-incomplete-intel would not help
   if (!kevUnknown && incomplete.length) notes.push(`${incomplete.length} advisor${incomplete.length === 1 ? 'y' : 'ies'} could not be fully checked and need${incomplete.length === 1 ? 's' : ''} manual review.${opts.allowIncompleteIntel ? ' allow-incomplete-intel is true, so this does not fail the job.' : ' The job fails until this is resolved or allow-incomplete-intel: true is set.'}`);
-  const sum = summary(findings, comps, { files, kevMeta: { catalogVersion: kv.catalogVersion }, kevUnknown, notes });
+  let badge = null;
+  if (opts.badge) {
+    const state = badgeState({ kevUnknown, lockfiles: files.length, components: comps.length, exploited: exploited.length, incomplete: incomplete.length });
+    const b = await emitBadge(state, { outDir, branch: opts.badgeBranch, token, fetcher, log, catalogVersion: kv.catalogVersion });
+    notes.push(...b.notes);
+    badge = { state: state.state, message: state.message, snippet: b.snippet };
+  }
+  let sum = summary(findings, comps, { files, kevMeta: { catalogVersion: kv.catalogVersion }, kevUnknown, notes });
+  // built from the validated repository and branch names only, so it is printed as is, in a code block
+  if (badge && badge.snippet) sum += ['', '### README badge', '', 'Paste this into your README (public repositories):', '', ...fenced([badge.snippet], 'markdown'), ''].join('\n');
   writeFileSync(join(outDir, 'report.md'), sum);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, sum + '\n');
   setOutput('components', comps.length); setOutput('exploited', kevUnknown ? 'unknown' : exploited.length); setOutput('likely', findings.filter((f) => f.tier === 'likely').length);
@@ -168,5 +277,5 @@ export async function run({ root = process.env.GITHUB_WORKSPACE || process.cwd()
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split(/[\\/]/).pop())) {
   run().then((r) => { if (r.fail) { for (const m of r.reasons) console.log(annotation('error', m, 500)); process.exit(r.outage ? 2 : 1); } })
-    .catch((e) => { console.log(annotation('error', `cra-clock failed: ${e && e.message}`)); process.exit(2); });
+    .catch(async (e) => { console.log(annotation('error', `cra-clock failed: ${e && e.message}`)); await failureBadge().catch(() => {}); process.exit(2); });
 }

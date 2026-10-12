@@ -56,8 +56,8 @@ test('C-M1 PoC: hostile severity, fixed version and KEV date cannot leave the dr
   });
   const body = issueBody(f, { awareAt: AWARE, product: 'p' });
   const { blocks, outside, unterminated } = fences(body);
-  assert.equal(blocks.length, 2); assert.equal(unterminated, false);
-  assert.deepEqual(blocks.map((b) => b.info), ['text', 'text']);
+  assert.equal(blocks.length, 3, 'the two drafts and the team snippet'); assert.equal(unterminated, false);
+  assert.deepEqual(blocks.map((b) => b.info), ['text', 'text', 'text']);
   assert.deepEqual(outside.filter((l) => /^#{1,6} /.test(l)).length, 3, 'only the template headings are headings');
   assert.ok(!outside.some((l) => /ZZINJECT/.test(l)), 'nothing from the advisory reaches Markdown');
   assert.match(blocks[1].lines.join('\n'), /Initial severity assessment: \[fill in\]/);
@@ -73,8 +73,8 @@ test('C-M1: every untrusted field, hostile at once, stays inside the fences or i
   });
   const body = issueBody(f, { awareAt: AWARE, product: `Acme ${EVIL}`, runUrl: 'https://github.com/o/r/actions/runs/1' });
   const { blocks, outside, unterminated } = fences(body);
-  assert.equal(blocks.length, 2); assert.equal(unterminated, false);
-  assert.equal(body.split('\n').filter((l) => /^`{3,}/.test(l)).length, 4, 'exactly two fences open and close');
+  assert.equal(blocks.length, 3, 'the two drafts and the team snippet'); assert.equal(unterminated, false);
+  assert.equal(body.split('\n').filter((l) => /^`{3,}/.test(l)).length, 6, 'exactly three fences open and close');
   assert.ok(!/[\r\u2028\u2029]/.test(body), 'no line separators other than \\n');
   // the reference list and the footer are generated from validated URLs; everything else is untrusted text
   const refs = outside.filter((l) => l.startsWith('- <https://'));
@@ -120,7 +120,7 @@ test('C-M1: the same data through the real pipeline (OSV, KEV, EPSS parsing) can
   const [fnd] = assess([{ purl: 'p', name: 'x', version: '1', files: ['f'] }], new Map([['p', [HOSTILE]]]), new Map([[HOSTILE, d]]), k.map, new Map());
   assert.equal(fnd.tier, 'exploited');
   const { blocks, outside, unterminated } = fences(issueBody(fnd, { awareAt: AWARE, product: 'p' }));
-  assert.equal(blocks.length, 2); assert.equal(unterminated, false);
+  assert.equal(blocks.length, 3, 'the two drafts and the team snippet'); assert.equal(unterminated, false);
   assert.ok(!outside.some((l) => /ZZINJECT/.test(l)));
 });
 

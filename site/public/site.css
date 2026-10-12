@@ -125,6 +125,11 @@ section { padding: clamp(90px, 11vw, 160px) var(--pad); position: relative; }
 .r-note { font-size: 13.5px; color: var(--dim); }
 .r-next h3 { font-size: 18px; margin: 14px 0 8px; letter-spacing: -.02em; } .r-next ol, .r-next p { color: var(--ink2); font-size: 14.5px; }
 .r-cta { margin-top: 14px; padding: 16px; border-radius: 16px; background: var(--bg); }
+.r-share { margin-top: 18px; padding-top: 6px; border-top: 1px solid var(--hair2); }
+.r-share h3 { font-size: 18px; margin: 14px 0 10px; letter-spacing: -.02em; }
+.r-share .share-card { display: block; width: 100%; max-width: 720px; height: auto; border-radius: 14px; border: 1px solid var(--hair); margin: 0 0 12px; }
+.r-share .share-opt { display: flex; align-items: center; gap: 8px; font-size: 14.5px; color: var(--ink2); margin: 0 0 10px; }
+.r-share .share-text { display: block; width: 100%; max-width: 720px; font: 400 14px/1.5 var(--sans); color: var(--ink2); background: var(--bg); border: 1px solid var(--hair); border-radius: 12px; padding: 10px 12px; resize: vertical; margin: 0 0 12px; }
 .r-cta .ctas { margin-top: 10px; }
 .r-list { margin-top: 14px; display: grid; gap: 2px; }
 .r-row { display: grid; grid-template-columns: 96px 1.2fr 1.4fr auto 60px; gap: 12px; align-items: center; padding: 10px 6px; border-top: 1px solid var(--hair2); font-size: 13.5px; }

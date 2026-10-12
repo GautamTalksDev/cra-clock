@@ -2,6 +2,7 @@
 // No innerHTML anywhere: every node is built with createElement and textContent (the CSP enforces Trusted Types).
 import { isLockfileName, parseFile, dedupe, sniff } from '/lockfiles.mjs';
 import { kevSet, headline } from '/verdict.mjs';
+import { cardVerdict, cardModel, cardText, drawCard, CARD_W, CARD_H } from '/sharecard.mjs';
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = document.createElement(tag); Object.assign(n, props); for (const k of kids) if (k != null) n.append(k); return n; };
 const link = (href, text, cls) => el('a', { href, textContent: text, target: '_blank', rel: 'noopener noreferrer', ...(cls ? { className: cls } : {}) });
@@ -127,6 +128,11 @@ async function scanFile(f) {
 }
 
 async function getJson(url, init) { const r = await fetch(url, { ...init, redirect: 'error' }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }
+// The KEV mirror, and whether the Worker answered with its last good copy because CISA failed (x-kev-stale).
+async function kevMirror() {
+  try { const r = await fetch('/kev.json', { redirect: 'error' }); if (!r.ok) return { j: null, stale: false }; return { j: await r.json(), stale: r.headers.get('x-kev-stale') === '1' }; }
+  catch { return { j: null, stale: false }; }
+}
 
 async function scan(kind, text, label) {
   const comps = dedupe(parseFile(kind, text));
@@ -140,7 +146,8 @@ async function scan(kind, text, label) {
     const shown = hits.slice(0, MAX_ADVISORIES);
     const details = await Promise.all(shown.map((h) => getJson(`https://api.osv.dev/v1/vulns/${encodeURIComponent(h.id)}`).catch(() => ({ id: h.id, failed: true }))));
     // null when the mirror failed or answered with an empty or truncated catalog: exploitation status is then unknown
-    const kset = kevSet(await getJson('/kev.json').catch(() => null));
+    const kv = await kevMirror();
+    const kset = kevSet(kv.j);
     const rows = details.map((d, i) => {
       const cves = [d.id, ...(d.aliases || [])].filter((x) => /^CVE-\d{4}-\d+$/.test(x));
       const fixed = []; for (const a of d.affected || []) for (const r of a.ranges || []) for (const e of r.events || []) if (e.fixed) fixed.push(e.fixed);
@@ -168,7 +175,10 @@ async function scan(kind, text, label) {
     if (hits.length > MAX_ADVISORIES) notes.push(`Only the first ${MAX_ADVISORIES} of ${hits.length} advisories were looked up in the browser.`);
     if (!kset) notes.push('The KEV catalog could not be read here, so exploitation status could not be confirmed.');
     if (notes.length) notes.push('The Action checks everything.');
-    show({ label, comps: comps.length, rows: out, notes, kevKnown: !!kset });
+    show({ label, comps: comps.length, rows: out, notes, kevKnown: !!kset, share: {
+      kevStale: kv.stale, catalogVersion: kv.j && typeof kv.j.catalogVersion === 'string' ? kv.j.catalogVersion : '',
+      truncated: comps.length > MAX_COMPONENTS || hits.length > MAX_ADVISORIES, demo: label === 'demo project',
+    } });
   } catch {
     message('Could not reach OSV.dev from this browser. The Action has no such limit.');
   }
@@ -176,14 +186,15 @@ async function scan(kind, text, label) {
 
 function message(title) { render({ title, sub: '', rows: [] }); }
 
-function show({ label, comps, rows, notes, kevKnown }) {
+function show({ label, comps, rows, notes, kevKnown, share }) {
   const n = (t) => rows.filter((r) => r.tier === t).length;
   const ex = n('exploited'), li = n('likely'), rv = n('review'), kn = n('known');
   const title = headline({ exploited: ex, advisories: rows.length, kevKnown });
-  render({ title, sub: `${label}: ${comps} components, ${rows.length} advisories`, rows, stats: { ex, li, rv, kn }, notes, exploited: kevKnown ? ex : null, kevKnown });
+  render({ title, sub: `${label}: ${comps} components, ${rows.length} advisories`, rows, stats: { ex, li, rv, kn }, notes, exploited: kevKnown ? ex : null, kevKnown,
+    share: share && { ...share, kevKnown, comps, rows, stats: { ex, li, rv, kn } } });
 }
 
-function render({ title, sub, rows, stats, notes = [], exploited = null, kevKnown = true }) {
+function render({ title, sub, rows, stats, notes = [], exploited = null, kevKnown = true, share = null }) {
   $('result').hidden = false;
   $('rTitle').textContent = title;
   $('rSub').textContent = sub;
@@ -205,6 +216,7 @@ function render({ title, sub, rows, stats, notes = [], exploited = null, kevKnow
   const nx = $('rNext');
   nx.hidden = !stats;
   if (stats) nx.replaceChildren(...nextSteps({ ...stats, kevKnown }));
+  renderShare(share);
 
   $('rList').replaceChildren(...rows.slice(0, 200).map((r) => el('div', { className: 'r-row' },
     el('span', { className: 'tag ' + r.tier, textContent: { exploited: 'EXPLOITED', likely: 'LIKELY', review: 'REVIEW', known: 'known' }[r.tier] }),
@@ -215,6 +227,52 @@ function render({ title, sub, rows, stats, notes = [], exploited = null, kevKnow
       r.inKev ? link(`https://www.cisa.gov/known-exploited-vulnerabilities-catalog?search_api_fulltext=${encodeURIComponent(r.kevCve)}`, 'KEV', 'kev') : null),
     el('span', { className: 'm epss', textContent: r.epss ? (r.epss * 100).toFixed(1) + '%' : '' }))));
   $('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// The share card: drawn here on a canvas from the result above, downloaded as a PNG straight from the browser.
+// Only a complete check gets one, and package names go on it only when the box is ticked.
+function renderShare(s) {
+  const box = $('rShare');
+  if (!s) { box.hidden = true; box.replaceChildren(); return; }
+  box.hidden = false;
+  const exRows = s.rows.filter((r) => r.tier === 'exploited');
+  const v = cardVerdict({ kevKnown: s.kevKnown, kevStale: s.kevStale, catalogVersion: s.catalogVersion, truncated: s.truncated, review: s.stats.rv, exploitedComponents: exRows.length });
+  if (!v.ok) {
+    box.replaceChildren(el('h3', { textContent: 'Share this result' }),
+      el('p', { className: 'r-note', textContent: `No card for this result: ${v.reason}. A card from an incomplete check could read as a clean one.` }));
+    return;
+  }
+  const canvas = el('canvas', { width: CARD_W, height: CARD_H, className: 'share-card' });
+  canvas.setAttribute('role', 'img');
+  const names = el('input', { type: 'checkbox' });
+  const text = el('textarea', { readOnly: true, rows: 3, className: 'share-text' });
+  text.setAttribute('aria-label', 'Text to post with the card');
+  const dl = el('a', { className: 'btn-x pri', textContent: 'Download the card (PNG)', download: 'cra-clock-lockfile-check.png' });
+  const copy = el('button', { type: 'button', className: 'btn-x', textContent: 'Copy the text' });
+  const data = {
+    kind: v.kind, components: s.comps, advisories: s.rows.length, likely: s.stats.li, catalogVersion: s.catalogVersion, demo: s.demo,
+    exploited: exRows.map((r) => ({ name: r.c.name, version: r.c.version, cve: r.kevCve || r.cve })),
+  };
+  let url = null;
+  const paint = async () => {
+    const m = cardModel(data, { includeNames: names.checked });
+    try { await document.fonts.load('700 54px Inter'); } catch {}
+    drawCard(canvas.getContext('2d'), m);
+    canvas.setAttribute('aria-label', `${m.headline} ${m.checked}`);
+    text.value = cardText(m);
+    canvas.toBlob((b) => { if (!b) return; if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(b); dl.href = url; }, 'image/png');
+  };
+  names.addEventListener('change', paint);
+  copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(text.value); copy.textContent = 'Copied'; } catch { text.select(); copy.textContent = 'Selected: press Ctrl+C'; }
+    setTimeout(() => { copy.textContent = 'Copy the text'; }, 2200);
+  });
+  const kids = [el('h3', { textContent: 'Share this result' }), canvas];
+  if (exRows.length) kids.push(el('label', { className: 'share-opt' }, names, ' Include the package names on the card'));
+  kids.push(text, el('div', { className: 'ctas' }, dl, copy),
+    el('p', { className: 'r-note', textContent: 'Made in your browser from the result above, and saved straight from it: nothing is uploaded. The card shows counts, the date and the KEV catalog version; package names only if you tick the box.' }));
+  box.replaceChildren(...kids);
+  paint();
 }
 
 function stat(v, label, cls) { return el('div', { className: 'stat ' + cls }, el('b', { textContent: String(v) }), el('span', { textContent: label })); }
