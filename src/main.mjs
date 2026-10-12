@@ -152,6 +152,7 @@ export async function publishBadge(fetcher, token, repo, branch, files, message)
       parent = ref.object && ref.object.sha;
       if (!/^[0-9a-f]{40}$/.test(String(parent))) throw new Error('unexpected answer for the badge branch');
       baseTree = (await gh(fetcher, token, 'GET', `/repos/${repo}/git/commits/${parent}`)).tree.sha;
+      if (!/^[0-9a-f]{40}$/.test(String(baseTree))) throw new Error('unexpected answer for the badge branch');
       const have = new Map(((await gh(fetcher, token, 'GET', `/repos/${repo}/git/trees/${baseTree}`)).tree || []).map((e) => [e.path, e.sha]));
       if (files.every((f) => have.get(f.path) === blobSha(f.content))) return { unchanged: true };
     }
