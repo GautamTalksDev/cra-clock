@@ -17,15 +17,28 @@ export function day(now = Date.now()) {
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const count = (n) => (Number.isInteger(n) && n >= 0 ? n : null);
 
+export const KEV_MAX_AGE_DAYS = 14;
 /**
- * What the badge says. Anything that is not a complete, successful check is grey or amber and says what happened:
- * a failed run, an unreadable KEV catalog, no lockfiles or components, or advisories that need manual review.
+ * The CISA KEV catalog cannot vouch for a result: its version (it reads like 2026.10.09) is more than 14 days old, or
+ * is not a date at all. The page's share card uses the same rule (site/public/sharecard.mjs cardVerdict).
  */
-export function badgeState({ failed = false, kevUnknown = false, lockfiles, components, exploited, incomplete, now = Date.now() } = {}) {
+export function kevStale(catalogVersion, now = Date.now()) {
+  const m = /^(\d{4})\.(\d{2})\.(\d{2})$/.exec(String(catalogVersion || ''));
+  const t = m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : NaN;
+  return !Number.isFinite(t) || now - t > KEV_MAX_AGE_DAYS * 86400000;
+}
+
+/**
+ * What the badge says. Anything that is not a complete, successful check on current data is grey or amber and says
+ * what happened: a failed run, an unreadable or stale KEV catalog, no lockfiles or components, or advisories that need
+ * manual review.
+ */
+export function badgeState({ failed = false, kevUnknown = false, kevStale: stale = false, lockfiles, components, exploited, incomplete, now = Date.now() } = {}) {
   const d = day(now);
   const grey = (state, message) => ({ state, message, color: 'lightgrey', hex: '#6e7681' });
   if (failed) return grey('failed', `check failed, ${d}`);
   if (kevUnknown) return grey('unknown', `exploitation status unknown, ${d}`);
+  if (stale) return grey('stale', `check stale, ${d}`);
   const files = count(lockfiles), comps = count(components), ex = count(exploited), inc = count(incomplete);
   if (files === null || comps === null || ex === null || inc === null) return grey('failed', `check failed, ${d}`);
   if (!files) return grey('no-lockfiles', `no lockfiles found, ${d}`);

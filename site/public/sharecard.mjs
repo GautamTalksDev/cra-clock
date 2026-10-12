@@ -44,6 +44,28 @@ export function osvAnswer(res, count) {
   return { results: res.results, paged: res.results.some((r) => !!r.next_page_token) };
 }
 
+export const OSV_MAX_PAGES = 50;
+/**
+ * Every advisory id for each purl, following OSV's next_page_token to the end. post(queries) sends one querybatch and
+ * returns its JSON (the page passes a fetch; this module makes no request itself). A failed page throws, and so does a
+ * server that never stops paging: the result is a failed check, never a clean one.
+ */
+export async function osvAll(post, purls, maxPages = OSV_MAX_PAGES) {
+  const ids = purls.map(() => []);
+  let pending = purls.map((purl, i) => ({ i, purl, token: null }));
+  for (let page = 0; pending.length; page++) {
+    if (page >= maxPages) throw new Error('OSV.dev kept paging');
+    const { results } = osvAnswer(await post(pending.map((p) => ({ package: { purl: p.purl }, ...(p.token ? { page_token: p.token } : {}) }))), pending.length);
+    const next = [];
+    results.forEach((r, k) => {
+      for (const v of Array.isArray(r.vulns) ? r.vulns : []) if (v && typeof v.id === 'string' && !ids[pending[k].i].includes(v.id)) ids[pending[k].i].push(v.id);
+      if (r.next_page_token) next.push({ ...pending[k], token: String(r.next_page_token) });
+    });
+    pending = next;
+  }
+  return ids;
+}
+
 const clip = (s, n) => { const a = Array.from(String(s)); return a.length <= n ? a.join('') : a.slice(0, n - 1).join('') + '\u2026'; };
 // Text from a lockfile or an advisory: no control, bidi or invisible characters on the card.
 const clean = (s, n) => clip(String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2028\u2029\u2060-\u2069\ufeff]/g, ' ').trim(), n);

@@ -167,6 +167,7 @@ Opt-in. The badge says what the last check found, with its date, and nothing els
 | A shipped component is in CISA KEV | `CRA Clock: 1 actively exploited vulnerability, checked 12 Oct 2026` |
 | Some advisories could not be fully checked | `CRA Clock: 3 advisories need manual review, checked 12 Oct 2026` |
 | The KEV catalog could not be read | `CRA Clock: exploitation status unknown, 12 Oct 2026` |
+| The KEV catalog is more than 14 days old | `CRA Clock: check stale, 12 Oct 2026` |
 | No lockfiles, or no components in them | `CRA Clock: no lockfiles found, 12 Oct 2026` |
 | The run failed (for example, OSV was down) | `CRA Clock: check failed, 12 Oct 2026` |
 
@@ -182,7 +183,9 @@ you ask for it:
 ```yaml
 permissions: { contents: write, issues: write }   # contents: write only for badge-branch
 # ...
-      - uses: GautamTalksDev/cra-clock@v1
+      # Pin the release by its full commit SHA (a tag can move), with the version in a comment. badge-branch needs
+      # v1.1.0 or later: use that release's 40-character SHA from its release page.
+      - uses: GautamTalksDev/cra-clock@<full-40-character-commit-sha> # v1.1.0
         with:
           product-name: Acme Router
           badge-branch: cra-clock-badge

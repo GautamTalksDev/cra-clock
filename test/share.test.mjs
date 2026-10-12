@@ -98,7 +98,7 @@ const VULN = { 'gradle.lockfile': 'org.apache.logging.log4j:log4j-core:2.14.1=ru
 const readBadge = (root) => JSON.parse(readFileSync(join(root, 'out', 'badge.json'), 'utf8'));
 
 test('the Action writes the badge only when asked, and it matches the result', async () => {
-  const quiet = { log: () => {}, retryDelayMs: 0 };
+  const quiet = { log: () => {}, retryDelayMs: 0, now: NOW };
   let root = repo(CLEAN);
   await run({ root, fetcher: fake().fetcher, ...quiet });
   assert.ok(!existsSync(join(root, 'out', 'badge.json')), 'off by default');
@@ -123,9 +123,9 @@ test('the Action writes the badge only when asked, and it matches the result', a
 test('a run that fails outright leaves a "check failed" badge, never the last clean one', async () => {
   const root = repo(CLEAN);
   process.env.INPUT_BADGE = 'true';
-  await run({ root, fetcher: fake().fetcher, log: () => {}, retryDelayMs: 0 });
+  await run({ root, fetcher: fake().fetcher, log: () => {}, retryDelayMs: 0, now: NOW });
   assert.equal(readBadge(root).color, 'brightgreen');
-  await assert.rejects(run({ root, fetcher: fake({ osv: 'down' }).fetcher, log: () => {}, retryDelayMs: 0 }));
+  await assert.rejects(run({ root, fetcher: fake({ osv: 'down' }).fetcher, log: () => {}, retryDelayMs: 0, now: NOW }));
   await failureBadge({ root, fetcher: fake().fetcher, log: () => {}, now: NOW, env: {} });
   assert.equal(readBadge(root).message, 'check failed, 12 Oct 2026');
   assert.equal(readBadge(root).color, 'lightgrey');
@@ -194,12 +194,12 @@ test('a refused publish (403) is a note in the summary, not a failed job', async
   Object.assign(process.env, { INPUT_BADGE: 'true', 'INPUT_BADGE-BRANCH': 'cra-clock-badge', 'INPUT_GITHUB-TOKEN': 't', 'INPUT_OPEN-ISSUES': 'false', 'INPUT_FAIL-ON': 'never',
     GITHUB_REPOSITORY: 'o/r', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_PATH: join(dir, 'e.json') });
   const g = github({ refStatus: 403 });
-  const r = await run({ root, fetcher: fake({ gh: (m, p, b) => (m === 'POST' && p === '/repos/o/r/git/trees' ? new Response('{}', { status: 403 }) : g.gh(m, p, b)) }).fetcher, log: () => {}, retryDelayMs: 0 });
+  const r = await run({ root, fetcher: fake({ gh: (m, p, b) => (m === 'POST' && p === '/repos/o/r/git/trees' ? new Response('{}', { status: 403 }) : g.gh(m, p, b)) }).fetcher, log: () => {}, retryDelayMs: 0, now: NOW });
   assert.equal(r.fail, false);
   assert.ok(r.notes.some((n) => /needs contents: write/.test(n)), r.notes.join(' | '));
   const ok = github();
   const root2 = repo(CLEAN);
-  const r2 = await run({ root: root2, fetcher: fake({ gh: ok.gh }).fetcher, log: () => {}, retryDelayMs: 0 });
+  const r2 = await run({ root: root2, fetcher: fake({ gh: ok.gh }).fetcher, log: () => {}, retryDelayMs: 0, now: NOW });
   assert.ok(r2.notes.some((n) => /^Badge published to cra-clock-badge: no actively exploited components/.test(n)), r2.notes.join(' | '));
   const rep = readFileSync(join(root2, 'out', 'report.md'), 'utf8');
   assert.ok(rep.includes('[![CRA Clock](https://raw.githubusercontent.com/o/r/cra-clock-badge/badge.svg)](https://github.com/o/r/commits/cra-clock-badge)'), 'the README snippet, unescaped, in a code block');
@@ -316,7 +316,7 @@ test('security review: an OSV answer without a result for every component fails 
   for (const answer of [{ results: [] }, {}, { results: null }]) {
     const { fetcher } = fake();
     const short = async (url, init) => (String(url).endsWith('/querybatch') ? Response.json(answer) : fetcher(url, init));
-    await assert.rejects(run({ root, fetcher: short, log: () => {}, retryDelayMs: 0 }), /did not answer for every component/);
+    await assert.rejects(run({ root, fetcher: short, log: () => {}, retryDelayMs: 0, now: NOW }), /did not answer for every component/);
     assert.ok(!existsSync(join(root, 'out', 'badge.json')) || readBadge(root).color !== 'brightgreen', JSON.stringify(answer));
     await failureBadge({ root, fetcher, log: () => {}, now: NOW, env: {} });
     assert.equal(readBadge(root).message, 'check failed, 12 Oct 2026');
@@ -338,13 +338,76 @@ test('security review: the run link in a badge commit message is validated like 
   }
 });
 
-test('security review: the page gets no share card from a short OSV answer, and none from a paged one', async () => {
-  const { osvAnswer } = await import('../site/public/sharecard.mjs');
+test('security review: the page gets no share card from a short or failed OSV answer, and reads every page of a paged one', async () => {
+  const { osvAnswer, osvAll } = await import('../site/public/sharecard.mjs');
   for (const res of [{ results: [] }, {}, null, { results: [{ vulns: [] }] }, { results: [null, {}] }]) assert.throws(() => osvAnswer(res, 2), /did not answer for every component/);
-  assert.equal(osvAnswer({ results: [{}, { vulns: [{ id: 'X' }] }] }, 2).paged, false);
-  assert.equal(osvAnswer({ results: [{}, { vulns: [{ id: 'X' }], next_page_token: 'abc' }] }, 2).paged, true);
+  // pages are followed to the end, for just the components that have more
+  const asked = [];
+  const pages = { 'p2': { vulns: [{ id: 'B' }], next_page_token: 'p3' }, 'p3': { vulns: [{ id: 'C' }, { id: 'A' }] } };
+  const post = async (queries) => { asked.push(queries); return { results: queries.map((q) => (q.page_token ? pages[q.page_token] : q.package.purl === 'pkg:npm/x@1' ? { vulns: [{ id: 'A' }], next_page_token: 'p2' } : {})) }; };
+  assert.deepEqual(await osvAll(post, ['pkg:npm/x@1', 'pkg:npm/y@1']), [['A', 'B', 'C'], []]);
+  assert.deepEqual(asked.map((q) => q.map((x) => x.page_token || null)), [[null, null], ['p2'], ['p3']]);
+  // a failed page, a short page or a server that never stops paging is a failed check
+  await assert.rejects(osvAll(async (q) => (q[0].page_token ? Promise.reject(new Error('HTTP 503')) : { results: [{ next_page_token: 't' }] }), ['pkg:npm/x@1']), /503/);
+  await assert.rejects(osvAll(async (q) => (q[0].page_token ? { results: [] } : { results: [{ next_page_token: 't' }] }), ['pkg:npm/x@1']), /did not answer for every component/);
+  await assert.rejects(osvAll(async () => ({ results: [{ vulns: [], next_page_token: 'again' }] }), ['pkg:npm/x@1'], 5), /kept paging/);
   const landing = readFileSync(join(HERE, '..', 'site', 'public', 'landing.js'), 'utf8');
-  assert.match(landing, /osvAnswer\(res, checked\.length\)/, 'the page reads OSV through the check');
-  assert.match(landing, /truncated: [^\n]*\|\| paged/, 'a paged answer is an incomplete check: no card');
+  assert.match(landing, /await osvAll\(/, 'the page reads OSV through every page');
+  assert.doesNotMatch(landing, /\(res\.results \|\| \[\]\)/);
   assert.equal(cardVerdict({ kevKnown: true, kevStale: false, catalogVersion: '2026.10.11', truncated: true, review: 0, exploitedComponents: 0, now: NOW }).ok, false);
+});
+
+test('security review: the Action follows OSV pages to the end: an advisory on page two is found, and a failed page fails the check', async () => {
+  process.env.INPUT_BADGE = 'true';
+  const base = fake().fetcher;
+  const asked = [];
+  const paged = ({ failPage2 = false, forever = false } = {}) => async (url, init = {}) => {
+    if (String(url).endsWith('/querybatch')) {
+      const q = JSON.parse(init.body).queries;
+      asked.push(q);
+      if (q[0].page_token && failPage2) return new Response('bad', { status: 400 }); // final: no retries
+      return Response.json({ results: q.map((x) => (forever ? { vulns: [], next_page_token: 'again' }
+        : !x.page_token ? { vulns: [], next_page_token: 'p2' }
+          : { vulns: x.package.purl.includes('log4j') ? [{ id: LOG4J }] : [] })) });
+    }
+    return base(url, init);
+  };
+  let root = repo(VULN);
+  await run({ root, fetcher: paged(), log: () => {}, retryDelayMs: 0, now: NOW });
+  assert.match(readBadge(root).message, /^1 actively exploited vulnerability/, 'the advisory on the second page counts');
+  assert.equal(asked[1][0].page_token, 'p2');
+  root = repo(VULN);
+  await assert.rejects(run({ root, fetcher: paged({ failPage2: true }), log: () => {}, retryDelayMs: 0, now: NOW }));
+  await failureBadge({ root, fetcher: base, log: () => {}, now: NOW, env: {} });
+  assert.equal(readBadge(root).message, 'check failed, 12 Oct 2026');
+  root = repo(CLEAN);
+  await assert.rejects(run({ root, fetcher: paged({ forever: true }), log: () => {}, retryDelayMs: 0, now: NOW }), /still paging/);
+});
+
+test('security review: a KEV catalog more than 14 days old gives a grey "check stale" badge, never a clean one', async () => {
+  process.env.INPUT_BADGE = 'true';
+  const base = fake().fetcher;
+  const kevAt = (catalogVersion, entries = []) => async (url, init) => (String(url).includes('known_exploited') ? Response.json(kevJson(entries, { catalogVersion })) : base(url, init));
+  let root = repo(CLEAN);
+  await run({ root, fetcher: kevAt('2026.09.20'), log: () => {}, retryDelayMs: 0, now: NOW });
+  assert.deepEqual([readBadge(root).message, readBadge(root).color], ['check stale, 12 Oct 2026', 'lightgrey']);
+  assert.ok(readFileSync(join(root, 'out', 'report.md'), 'utf8').includes('more than 14 days old'));
+  root = repo(CLEAN);
+  await run({ root, fetcher: kevAt('not-a-date'), log: () => {}, retryDelayMs: 0, now: NOW });
+  assert.equal(readBadge(root).message, 'check stale, 12 Oct 2026', 'a version that is not a date cannot vouch for anything');
+  root = repo(CLEAN);
+  await run({ root, fetcher: kevAt('2026.09.29'), log: () => {}, retryDelayMs: 0, now: NOW });
+  assert.equal(readBadge(root).color, 'brightgreen', '13 days old is still current');
+  assert.equal(badgeState({ kevStale: true, lockfiles: 1, components: 3, exploited: 1, incomplete: 0, now: NOW }).state, 'stale', 'stale data is never shown as a result');
+});
+
+test('security review: the README badge example pins the Action by a full commit SHA, with the version in a comment', () => {
+  const readme = readFileSync(join(HERE, '..', 'README.md'), 'utf8');
+  const section = readme.slice(readme.indexOf('## README badge'));
+  const uses = [...section.slice(0, section.indexOf('\n## ', 5) > 0 ? section.indexOf('\n## ', 5) : undefined).matchAll(/uses: GautamTalksDev\/cra-clock@(\S+)(.*)/g)];
+  assert.ok(uses.length >= 1);
+  for (const [, ref, rest] of uses) {
+    assert.match(ref, /^([0-9a-f]{40}|<full-40-character-commit-sha>)$/, `pinned by a full commit SHA, not ${ref}`);
+    assert.match(rest, /^ # v\d+\.\d+\.\d+$/, 'the version is in a comment');
+  }
 });

@@ -2,7 +2,7 @@
 // No innerHTML anywhere: every node is built with createElement and textContent (the CSP enforces Trusted Types).
 import { isLockfileName, parseFile, dedupe, sniff } from '/lockfiles.mjs';
 import { kevSet, headline } from '/verdict.mjs';
-import { cardVerdict, cardModel, cardText, drawCard, osvAnswer, CARD_W, CARD_H } from '/sharecard.mjs';
+import { cardVerdict, cardModel, cardText, drawCard, osvAll, CARD_W, CARD_H } from '/sharecard.mjs';
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = document.createElement(tag); Object.assign(n, props); for (const k of kids) if (k != null) n.append(k); return n; };
 const link = (href, text, cls) => el('a', { href, textContent: text, target: '_blank', rel: 'noopener noreferrer', ...(cls ? { className: cls } : {}) });
@@ -140,11 +140,10 @@ async function scan(kind, text, label) {
   message(`Scanning ${comps.length} components from ${label}...`);
   try {
     const checked = comps.slice(0, MAX_COMPONENTS);
-    const res = await getJson('https://api.osv.dev/v1/querybatch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ queries: checked.map((c) => ({ package: { purl: c.purl } })) }) });
-    // no result for some component is a failed lookup (it throws: never "nothing found"); more pages than one answer is an incomplete one
-    const { results, paged } = osvAnswer(res, checked.length);
+    // every page of OSV's answer, followed to the end; a failed or short page throws (never "nothing found")
+    const lists = await osvAll((queries) => getJson('https://api.osv.dev/v1/querybatch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ queries }) }), checked.map((c) => c.purl));
     const hits = [];
-    results.forEach((r, i) => (r.vulns || []).forEach((v) => hits.push({ c: checked[i], id: v.id })));
+    lists.forEach((ids, i) => ids.forEach((id) => hits.push({ c: checked[i], id })));
     const shown = hits.slice(0, MAX_ADVISORIES);
     const details = await Promise.all(shown.map((h) => getJson(`https://api.osv.dev/v1/vulns/${encodeURIComponent(h.id)}`).catch(() => ({ id: h.id, failed: true }))));
     // null when the mirror failed or answered with an empty or truncated catalog: exploitation status is then unknown
@@ -175,12 +174,11 @@ async function scan(kind, text, label) {
     const notes = [];
     if (comps.length > MAX_COMPONENTS) notes.push(`Only the first ${MAX_COMPONENTS} of ${comps.length} components were checked in the browser.`);
     if (hits.length > MAX_ADVISORIES) notes.push(`Only the first ${MAX_ADVISORIES} of ${hits.length} advisories were looked up in the browser.`);
-    if (paged) notes.push('OSV.dev had more advisories than one answer holds, so not every advisory was looked up in the browser.');
     if (!kset) notes.push('The KEV catalog could not be read here, so exploitation status could not be confirmed.');
     if (notes.length) notes.push('The Action checks everything.');
     show({ label, comps: comps.length, rows: out, notes, kevKnown: !!kset, share: {
       kevStale: kv.stale, catalogVersion: kv.j && typeof kv.j.catalogVersion === 'string' ? kv.j.catalogVersion : '',
-      truncated: comps.length > MAX_COMPONENTS || hits.length > MAX_ADVISORIES || paged, demo: label === 'demo project',
+      truncated: comps.length > MAX_COMPONENTS || hits.length > MAX_ADVISORIES, demo: label === 'demo project',
     } });
   } catch {
     message('Could not reach OSV.dev from this browser. The Action has no such limit.');

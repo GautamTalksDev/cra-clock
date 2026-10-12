@@ -38,15 +38,35 @@ async function getJson(fetcher, url, init, { tries = 3, delayMs = 2000, validate
   throw last;
 }
 
-/** OSV querybatch (1000 per call) -> Map(purl -> [vuln ids]) */
+export const OSV_MAX_PAGES = 100;
+/**
+ * OSV querybatch (1000 per call) -> Map(purl -> [vuln ids]). A result that carries next_page_token has more
+ * advisories than that answer held: those components are asked again with the token until no token is left. Any page
+ * that fails, or an answer without one result per component, throws: the check fails, it is never read as clean.
+ */
 export async function osvBatch(components, fetcher = fetch) {
   const out = new Map();
   for (let i = 0; i < components.length; i += 1000) {
-    const chunk = components.slice(i, i + 1000);
-    const j = await getJson(fetcher, OSV + '/querybatch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ queries: chunk.map((c) => ({ package: { purl: c.purl } })) }) });
-    // an answer without one result per component is a failed lookup, never "no advisories" for the ones it left out
-    if (!j || !Array.isArray(j.results) || j.results.length !== chunk.length) throw new Error('OSV.dev did not answer for every component, so the check is incomplete');
-    j.results.forEach((r, k) => { if (r.vulns && r.vulns.length) out.set(chunk[k].purl, r.vulns.map((v) => v.id)); });
+    let pending = components.slice(i, i + 1000).map((c) => ({ c, token: null }));
+    for (let page = 0; pending.length; page++) {
+      if (page >= OSV_MAX_PAGES) throw new Error(`OSV.dev was still paging after ${OSV_MAX_PAGES} pages, so the check is incomplete`);
+      const queries = pending.map(({ c, token }) => ({ package: { purl: c.purl }, ...(token ? { page_token: token } : {}) }));
+      const j = await getJson(fetcher, OSV + '/querybatch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ queries }) });
+      // an answer without one result per component is a failed lookup, never "no advisories" for the ones it left out
+      if (!j || !Array.isArray(j.results) || j.results.length !== pending.length || j.results.some((r) => !r || typeof r !== 'object')) {
+        throw new Error('OSV.dev did not answer for every component, so the check is incomplete');
+      }
+      const next = [];
+      j.results.forEach((r, k) => {
+        const { c } = pending[k];
+        if (Array.isArray(r.vulns) && r.vulns.length) out.set(c.purl, [...new Set([...(out.get(c.purl) || []), ...r.vulns.map((v) => v.id)])]);
+        if (r.next_page_token !== undefined && r.next_page_token !== null && r.next_page_token !== '') {
+          if (typeof r.next_page_token !== 'string' || r.next_page_token.length > 4096) throw new Error('OSV.dev answered with a page token it should not have, so the check is incomplete');
+          next.push({ c, token: r.next_page_token });
+        }
+      });
+      pending = next;
+    }
   }
   return out;
 }

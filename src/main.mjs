@@ -5,7 +5,7 @@ import { isLockfileName, parseFile, dedupe } from './lockfiles.mjs';
 import { osvBatch, osvDetails, kev, epss } from './intel.mjs';
 import { assess, validAware, vulnKey } from './assess.mjs';
 import { sbom, vex, issueBody, readState, summary, plain } from './outputs.mjs';
-import { badgeState, badgeSvg, badgeJson, readmeSnippet, BADGE_BRANCH } from './badge.mjs';
+import { badgeState, badgeSvg, badgeJson, readmeSnippet, BADGE_BRANCH, kevStale, KEV_MAX_AGE_DAYS } from './badge.mjs';
 import { createHash } from 'node:crypto';
 import { fenced, httpsUrl } from './safe.mjs';
 
@@ -219,7 +219,7 @@ export async function failureBadge({ root = process.env.GITHUB_WORKSPACE || proc
 export const FORK_NOTE = 'CRA Clock could not open or update issues (GitHub returned 403). This is expected on pull requests from forks, where the workflow token is read-only. Findings are in this summary only. Set open-issues: false for pull_request events, and let the push or schedule run open the issues.';
 export const KEV_NOTE = 'Could not confirm exploitation status: the CISA KEV catalog could not be read, or it came back empty. This is not a clean result. Re-run the job, or check each advisory against the CISA KEV catalog by hand.';
 
-export async function run({ root = process.env.GITHUB_WORKSPACE || process.cwd(), fetcher = fetch, log = console.log, retryDelayMs } = {}) {
+export async function run({ root = process.env.GITHUB_WORKSPACE || process.cwd(), fetcher = fetch, log = console.log, retryDelayMs, now = Date.now() } = {}) {
   const opts = readInputs();
   const outDir = join(root, input('output-dir', 'cra-clock'));
   const files = findLockfiles(root);
@@ -256,8 +256,11 @@ export async function run({ root = process.env.GITHUB_WORKSPACE || process.cwd()
   if (!kevUnknown && incomplete.length) notes.push(`${incomplete.length} advisor${incomplete.length === 1 ? 'y' : 'ies'} could not be fully checked and need${incomplete.length === 1 ? 's' : ''} manual review.${opts.allowIncompleteIntel ? ' allow-incomplete-intel is true, so this does not fail the job.' : ' The job fails until this is resolved or allow-incomplete-intel: true is set.'}`);
   let badge = null;
   if (opts.badge) {
-    const state = badgeState({ kevUnknown, lockfiles: files.length, components: comps.length, exploited: exploited.length, incomplete: incomplete.length });
-    const b = await emitBadge(state, { outDir, branch: opts.badgeBranch, token, fetcher, log, catalogVersion: kv.catalogVersion });
+    // a KEV catalog more than 14 days old cannot vouch for "nothing exploited": the badge says check stale instead
+    const stale = !kevUnknown && kevStale(kv.catalogVersion, now);
+    if (stale) notes.push(`The CISA KEV catalog read in this run (version ${plain(kv.catalogVersion || 'unknown', 32)}) is more than ${KEV_MAX_AGE_DAYS} days old, so the badge says check stale, not clean.`);
+    const state = badgeState({ kevUnknown, kevStale: stale, lockfiles: files.length, components: comps.length, exploited: exploited.length, incomplete: incomplete.length, now });
+    const b = await emitBadge(state, { outDir, branch: opts.badgeBranch, token, fetcher, log, catalogVersion: kv.catalogVersion, now });
     notes.push(...b.notes);
     badge = { state: state.state, message: state.message, snippet: b.snippet };
   }

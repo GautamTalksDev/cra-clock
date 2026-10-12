@@ -43,7 +43,7 @@ outputs:
   kev-status: { description: "ok, or unknown when the CISA KEV catalog could not be read or was empty (exploitation status could not be confirmed; the job exits 2)" }
   sbom: { description: Path to the CycloneDX 1.6 SBOM }
   vex: { description: Path to the CycloneDX 1.6 VEX }
-  badge-state: { description: "With badge or badge-branch: clear, exploited, review, unknown, no-lockfiles, no-components or failed. Only clear is a complete check that found nothing actively exploited" }
+  badge-state: { description: "With badge or badge-branch: clear, exploited, review, unknown, stale, no-lockfiles, no-components or failed. Only clear is a complete check on a current KEV catalog that found nothing actively exploited" }
   badge-message: { description: "With badge or badge-branch: the badge text, for example: no actively exploited components, checked 12 Oct 2026" }
   badge-svg: { description: With badge or badge-branch, the path to badge.svg }
   badge-json: { description: With badge or badge-branch, the path to badge.json }
