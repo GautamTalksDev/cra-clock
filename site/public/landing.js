@@ -161,16 +161,18 @@ async function scan(kind, text, label) {
       try { const j = await getJson(`https://api.first.org/data/v1/epss?cve=${chunk.join(',')}`); for (const d of j.data || []) ep.set(d.cve, Number(d.epss)); }
       catch { chunk.forEach((c) => epFailed.add(c)); }
     }
-    const seen = new Set(), out = [];
+    const all = [];
     for (const r of rows) {
-      const key = r.c.purl + '|' + r.cve; if (seen.has(key)) continue; seen.add(key);
       const e = Math.max(0, ...r.cves.map((x) => ep.get(x) || 0));
       const kevCve = kset ? r.cves.find((x) => kset.has(x)) : undefined, inKev = !!kevCve;
       const incomplete = r.failed || r.cves.some((x) => epFailed.has(x)) || !kset;
-      out.push({ ...r, epss: e, inKev, kevCve, tier: inKev ? 'exploited' : e >= EPSS_LIKELY ? 'likely' : incomplete ? 'review' : 'known' });
+      all.push({ ...r, epss: e, inKev, kevCve, tier: inKev ? 'exploited' : e >= EPSS_LIKELY ? 'likely' : incomplete ? 'review' : 'known' });
     }
+    // most serious first, THEN one row per component and CVE: an exploited advisory is never dropped for a milder twin
     const order = { exploited: 0, likely: 1, review: 2, known: 3 };
-    out.sort((a, b) => order[a.tier] - order[b.tier] || b.epss - a.epss);
+    all.sort((a, b) => order[a.tier] - order[b.tier] || b.epss - a.epss);
+    const seen = new Set(), out = [];
+    for (const r of all) { const key = r.c.purl + '|' + r.cve; if (seen.has(key)) continue; seen.add(key); out.push(r); }
     const notes = [];
     if (comps.length > MAX_COMPONENTS) notes.push(`Only the first ${MAX_COMPONENTS} of ${comps.length} components were checked in the browser.`);
     if (hits.length > MAX_ADVISORIES) notes.push(`Only the first ${MAX_ADVISORIES} of ${hits.length} advisories were looked up in the browser.`);
@@ -179,9 +181,10 @@ async function scan(kind, text, label) {
     show({ label, comps: comps.length, rows: out, notes, kevKnown: !!kset, share: {
       kevStale: kv.stale, catalogVersion: kv.j && typeof kv.j.catalogVersion === 'string' ? kv.j.catalogVersion : '',
       truncated: comps.length > MAX_COMPONENTS || hits.length > MAX_ADVISORIES, demo: label === 'demo project',
+      scannedAt: new Date(), // the card says when the CHECK was made, not when it was drawn
     } });
   } catch {
-    message('Could not reach OSV.dev from this browser. The Action has no such limit.');
+    message('Could not complete the check in this browser: OSV.dev did not answer completely. Nothing here is confirmed clean. The Action fails the job rather than report clean when this happens.');
   }
 }
 
@@ -190,8 +193,12 @@ function message(title) { render({ title, sub: '', rows: [] }); }
 function show({ label, comps, rows, notes, kevKnown, share }) {
   const n = (t) => rows.filter((r) => r.tier === t).length;
   const ex = n('exploited'), li = n('likely'), rv = n('review'), kn = n('known');
-  const title = headline({ exploited: ex, advisories: rows.length, kevKnown });
-  render({ title, sub: `${label}: ${comps} components, ${rows.length} advisories`, rows, stats: { ex, li, rv, kn }, notes, exploited: kevKnown ? ex : null, kevKnown,
+  // the same rule as the card: a result is confirmed only when the KEV copy is current and everything was looked up
+  const v = share ? cardVerdict({ kevKnown, kevStale: share.kevStale, catalogVersion: share.catalogVersion, truncated: share.truncated, review: rv, exploitedComponents: ex }) : { ok: true };
+  const extra = [];
+  if (!v.ok && kevKnown && !share.truncated) extra.push(v.reason.charAt(0).toUpperCase() + v.reason.slice(1) + '.');
+  const title = headline({ exploited: ex, advisories: rows.length, kevKnown, complete: v.ok && kevKnown });
+  render({ title, sub: `${label}: ${comps} component${comps === 1 ? '' : 's'}, ${rows.length} advisor${rows.length === 1 ? 'y' : 'ies'}`, rows, stats: { ex, li, rv, kn }, notes: [...extra, ...notes], exploited: ex || (kevKnown && v.ok ? 0 : null), kevKnown,
     share: share && { ...share, kevKnown, comps, rows, stats: { ex, li, rv, kn } } });
 }
 
@@ -227,7 +234,7 @@ function render({ title, sub, rows, stats, notes = [], exploited = null, kevKnow
       link(`https://osv.dev/vulnerability/${encodeURIComponent(r.id)}`, 'OSV'),
       r.inKev ? link(`https://www.cisa.gov/known-exploited-vulnerabilities-catalog?search_api_fulltext=${encodeURIComponent(r.kevCve)}`, 'KEV', 'kev') : null),
     el('span', { className: 'm epss', textContent: r.epss ? (r.epss * 100).toFixed(1) + '%' : '' }))));
-  $('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  $('result').scrollIntoView({ behavior: RM ? 'auto' : 'smooth', block: 'start' });
 }
 
 // The share card: drawn here on a canvas from the result above, downloaded as a PNG straight from the browser.
@@ -250,13 +257,14 @@ function renderShare(s) {
   text.setAttribute('aria-label', 'Text to post with the card');
   const dl = el('a', { className: 'btn-x pri', textContent: 'Download the card (PNG)', download: 'cra-clock-lockfile-check.png' });
   const copy = el('button', { type: 'button', className: 'btn-x', textContent: 'Copy the text' });
+  copy.setAttribute('aria-live', 'polite');
   const data = {
     kind: v.kind, components: s.comps, advisories: s.rows.length, likely: s.stats.li, catalogVersion: s.catalogVersion, demo: s.demo,
     exploited: exRows.map((r) => ({ name: r.c.name, version: r.c.version, cve: r.kevCve || r.cve })),
   };
   let url = null;
   const paint = async () => {
-    const m = cardModel(data, { includeNames: names.checked });
+    const m = cardModel(data, { includeNames: names.checked, now: s.scannedAt || new Date() });
     try { await document.fonts.load('700 54px Inter'); } catch {}
     drawCard(canvas.getContext('2d'), m);
     canvas.setAttribute('aria-label', `${m.headline} ${m.checked}`);

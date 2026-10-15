@@ -134,14 +134,16 @@ test('a run that fails outright leaves a "check failed" badge, never the last cl
 // ---------------------------------------------------------------- publishing: one branch, two files, default branch only
 
 /** a fake GitHub with one optional existing badge branch; records every write */
-function github({ branchExists = false, same = null, refStatus = 200, defaultBranch = 'main' } = {}) {
+const HEAD = 'a'.repeat(40); // the commit the runs in these tests checked, and the head of the default branch
+function github({ branchExists = false, same = null, refStatus = 200, defaultBranch = 'main', headSha = HEAD, tip = 'CRA Clock badge: old\n\nChecked 2020-01-01T00:00:00.000Z.', extra = [] } = {}) {
   const writes = [];
   const parent = 'b'.repeat(40);
   const gh = (method, path, body) => {
     if (method === 'GET' && path === '/repos/o/r') return Response.json({ default_branch: defaultBranch });
+    if (method === 'GET' && path === `/repos/o/r/git/ref/heads/${defaultBranch}`) return Response.json({ object: { sha: headSha } });
     if (method === 'GET' && path === '/repos/o/r/git/ref/heads/cra-clock-badge') return branchExists ? Response.json({ object: { sha: parent } }) : new Response('{}', { status: 404 });
-    if (method === 'GET' && path === `/repos/o/r/git/commits/${parent}`) return Response.json({ tree: { sha: 'e'.repeat(40) } });
-    if (method === 'GET' && path === `/repos/o/r/git/trees/${'e'.repeat(40)}`) return Response.json({ tree: same ? same.map((f) => ({ path: f.path, sha: blobSha(f.content) })) : [{ path: 'badge.svg', sha: 'old' }] });
+    if (method === 'GET' && path === `/repos/o/r/git/commits/${parent}`) return Response.json({ tree: { sha: 'e'.repeat(40) }, message: tip });
+    if (method === 'GET' && path === `/repos/o/r/git/trees/${'e'.repeat(40)}`) return Response.json({ tree: [...(same ? same.map((f) => ({ path: f.path, sha: blobSha(f.content) })) : [{ path: 'badge.svg', sha: 'old' }]), ...extra.map((p) => ({ path: p, sha: 'x'.repeat(40) }))] });
     writes.push({ method, path, body });
     if (path === '/repos/o/r/git/trees') return Response.json({ sha: 'n'.repeat(40) });
     if (path === '/repos/o/r/git/commits') return Response.json({ sha: 'c'.repeat(40) });
@@ -180,11 +182,16 @@ test('only the default branch updates the badge: never a pull request, never ano
   const ev = join(dir, 'event.json');
   writeFileSync(ev, JSON.stringify({ repository: { default_branch: 'trunk' } }));
   const f = fake({ gh: github().gh }).fetcher;
-  assert.match((await badgeTarget(f, 't', 'o/r', { GITHUB_EVENT_NAME: 'pull_request', GITHUB_REF: 'refs/heads/trunk', GITHUB_EVENT_PATH: ev })).skip, /pull request/);
-  assert.match((await badgeTarget(f, 't', 'o/r', { GITHUB_EVENT_NAME: 'pull_request_target', GITHUB_REF: 'refs/heads/trunk', GITHUB_EVENT_PATH: ev })).skip, /pull request/);
-  assert.match((await badgeTarget(f, 't', 'o/r', { GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/feature', GITHUB_EVENT_PATH: ev })).skip, /only updated from trunk/);
-  assert.deepEqual(await badgeTarget(f, 't', 'o/r', { GITHUB_EVENT_NAME: 'schedule', GITHUB_REF: 'refs/heads/trunk', GITHUB_EVENT_PATH: ev }), { ok: true });
-  assert.deepEqual(await badgeTarget(f, 't', 'o/r', { GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main' }), { ok: true }, 'falls back to the API for the default branch');
+  const sha = HEAD;
+  for (const name of ['pull_request', 'pull_request_target', 'pull_request_review', 'workflow_run', 'issue_comment', 'repository_dispatch', 'release', '']) {
+    assert.match((await badgeTarget(f, 't', 'o/r', { GITHUB_EVENT_NAME: name, GITHUB_REF: 'refs/heads/trunk', GITHUB_SHA: sha, GITHUB_EVENT_PATH: ev })).skip, /only push, schedule and manual runs/, name);
+  }
+  assert.match((await badgeTarget(f, 't', 'o/r', { GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/feature', GITHUB_SHA: sha, GITHUB_EVENT_PATH: ev })).skip, /only updated from trunk/);
+  const onTrunk = github({ defaultBranch: 'trunk' }).gh;
+  for (const name of ['push', 'schedule', 'workflow_dispatch']) {
+    assert.deepEqual(await badgeTarget(fake({ gh: onTrunk }).fetcher, 't', 'o/r', { GITHUB_EVENT_NAME: name, GITHUB_REF: 'refs/heads/trunk', GITHUB_SHA: sha, GITHUB_EVENT_PATH: ev }), { ok: true }, name);
+  }
+  assert.deepEqual(await badgeTarget(f, 't', 'o/r', { GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sha }), { ok: true }, 'falls back to the API for the default branch');
 });
 
 test('a refused publish (403) is a note in the summary, not a failed job', async () => {
@@ -192,7 +199,7 @@ test('a refused publish (403) is a note in the summary, not a failed job', async
   const dir = mkdtempSync(join(tmpdir(), 'cra-ev-'));
   writeFileSync(join(dir, 'e.json'), JSON.stringify({ repository: { default_branch: 'main' } }));
   Object.assign(process.env, { INPUT_BADGE: 'true', 'INPUT_BADGE-BRANCH': 'cra-clock-badge', 'INPUT_GITHUB-TOKEN': 't', 'INPUT_OPEN-ISSUES': 'false', 'INPUT_FAIL-ON': 'never',
-    GITHUB_REPOSITORY: 'o/r', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_PATH: join(dir, 'e.json') });
+    GITHUB_REPOSITORY: 'o/r', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main', GITHUB_SHA: HEAD, GITHUB_EVENT_PATH: join(dir, 'e.json') });
   const g = github({ refStatus: 403 });
   const r = await run({ root, fetcher: fake({ gh: (m, p, b) => (m === 'POST' && p === '/repos/o/r/git/trees' ? new Response('{}', { status: 403 }) : g.gh(m, p, b)) }).fetcher, log: () => {}, retryDelayMs: 0, now: NOW });
   assert.equal(r.fail, false);
@@ -398,7 +405,8 @@ test('security review: a KEV catalog more than 14 days old gives a grey "check s
   root = repo(CLEAN);
   await run({ root, fetcher: kevAt('2026.09.29'), log: () => {}, retryDelayMs: 0, now: NOW });
   assert.equal(readBadge(root).color, 'brightgreen', '13 days old is still current');
-  assert.equal(badgeState({ kevStale: true, lockfiles: 1, components: 3, exploited: 1, incomplete: 0, now: NOW }).state, 'stale', 'stale data is never shown as a result');
+  assert.equal(badgeState({ kevStale: true, lockfiles: 1, components: 3, exploited: 1, incomplete: 0, now: NOW }).state, 'exploited', 'a hit in a stale catalog is still a hit: red outranks grey');
+  assert.equal(badgeState({ kevStale: true, lockfiles: 1, components: 3, exploited: 0, incomplete: 0, now: NOW }).state, 'stale', 'but stale data never proves a clean result');
 });
 
 test('security review: the README badge example pins the Action by a full commit SHA, with the version in a comment', () => {

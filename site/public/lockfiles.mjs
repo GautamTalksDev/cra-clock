@@ -173,10 +173,13 @@ export function sniff(text) {
 /** true only for the lockfile names in PARSERS itself; a file called "constructor" or "toString" must not reach Object.prototype */
 export const isLockfileName = (name) => Object.hasOwn(PARSERS, name);
 
-export function parseFile(basename, text, path = basename) {
-  if (!isLockfileName(basename)) return [];
-  try { return PARSERS[basename](text, path); } catch { return []; }
+/** like parseFile, but it says when the file could not be read as its format: { components, error } */
+export function parseFileChecked(basename, text, path = basename) {
+  if (!isLockfileName(basename)) return { components: [], error: null };
+  try { return { components: PARSERS[basename](text, path), error: null }; } catch (e) { return { components: [], error: String((e && e.message) || e).slice(0, 120) }; }
 }
+
+export function parseFile(basename, text, path = basename) { return parseFileChecked(basename, text, path).components; }
 
 /** de-duplicate by purl, keeping every file a component appears in */
 export function dedupe(components) {

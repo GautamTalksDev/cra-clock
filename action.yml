@@ -40,10 +40,11 @@ outputs:
   exploited: { description: "Number of actively exploited vulnerabilities (CISA KEV), or the word unknown when the KEV catalog could not be read" }
   likely: { description: Number of vulnerabilities above the EPSS threshold }
   intel-incomplete: { description: Number of advisories that could not be fully checked and need manual review }
-  kev-status: { description: "ok, or unknown when the CISA KEV catalog could not be read or was empty (exploitation status could not be confirmed; the job exits 2)" }
+  kev-status: { description: "ok; stale when the CISA KEV catalog is more than 14 days old (exploitation status could not be confirmed); unknown when it could not be read or was empty (the job exits 2)" }
+  coverage: { description: "complete, or partial when a lockfile could not be read or a limit was reached (the check is then incomplete, never clean)" }
   sbom: { description: Path to the CycloneDX 1.6 SBOM }
   vex: { description: Path to the CycloneDX 1.6 VEX }
-  badge-state: { description: "With badge or badge-branch: clear, exploited, review, unknown, stale, no-lockfiles, no-components or failed. Only clear is a complete check on a current KEV catalog that found nothing actively exploited" }
+  badge-state: { description: "With badge or badge-branch: clear, exploited, review, unknown, stale, partial, no-lockfiles, no-components or failed. Only clear is a complete check on a current KEV catalog that found nothing actively exploited" }
   badge-message: { description: "With badge or badge-branch: the badge text, for example: no actively exploited components, checked 12 Oct 2026" }
   badge-svg: { description: With badge or badge-branch, the path to badge.svg }
   badge-json: { description: With badge or badge-branch, the path to badge.json }

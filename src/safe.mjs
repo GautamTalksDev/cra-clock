@@ -3,7 +3,7 @@
 
 // control characters (C0, DEL, C1, line and paragraph separators) and invisible or bidirectional formatting characters
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
-const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\ufffe\uffff]/g;
 
 /** shorten, then replace control characters with spaces and drop invisible/bidi formatting characters */
 export function clean(s, max = 300) {

@@ -59,7 +59,11 @@ export async function osvBatch(components, fetcher = fetch) {
       const next = [];
       j.results.forEach((r, k) => {
         const { c } = pending[k];
-        if (Array.isArray(r.vulns) && r.vulns.length) out.set(c.purl, [...new Set([...(out.get(c.purl) || []), ...r.vulns.map((v) => v.id)])]);
+        if (Array.isArray(r.vulns) && r.vulns.length) {
+          // an advisory without an id cannot be looked up: that is an incomplete answer, never "nothing"
+          if (r.vulns.some((v) => !v || typeof v.id !== 'string' || !v.id)) throw new Error('OSV.dev listed an advisory without an id, so the check is incomplete');
+          out.set(c.purl, [...new Set([...(out.get(c.purl) || []), ...r.vulns.map((v) => v.id)])]);
+        }
         if (r.next_page_token !== undefined && r.next_page_token !== null && r.next_page_token !== '') {
           if (typeof r.next_page_token !== 'string' || r.next_page_token.length > 4096) throw new Error('OSV.dev answered with a page token it should not have, so the check is incomplete');
           next.push({ c, token: r.next_page_token });
@@ -78,11 +82,16 @@ export async function osvDetails(ids, fetcher = fetch, concurrency = 8) {
   const out = new Map();
   const queue = [...new Set(ids)];
   await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
-    for (let id; (id = queue.shift()); ) {
+    while (queue.length) {
+      const id = queue.shift();
       try {
         const v = await getJson(fetcher, `${OSV}/vulns/${encodeURIComponent(id)}`);
-        const aliases = list(v.aliases).filter((x) => typeof x === 'string').slice(0, 50);
-        const cves = [v.id, ...aliases].filter((x) => typeof x === 'string' && CVE.test(x));
+        // an answer that is not that advisory (empty, another id, no id) is a failed lookup: it must never read as "known"
+        if (!v || typeof v !== 'object' || typeof v.id !== 'string' || !v.id || (v.id !== id && !list(v.aliases).includes(id))) throw new Error('OSV.dev did not return advisory ' + String(id).slice(0, 60));
+        // every alias is searched for CVEs (KEV may list the 55th); only what is shown is capped
+        const allAliases = list(v.aliases).filter((x) => typeof x === 'string');
+        const aliases = allAliases.slice(0, 50);
+        const cves = [v.id, ...allAliases].filter((x) => CVE.test(x)).slice(0, 200);
         const fixed = [];
         for (const a of list(v.affected)) for (const r of list(a && a.ranges)) for (const e of list(r && r.events)) { const x = version(e && e.fixed); if (x) fixed.push(x); }
         out.set(id, {

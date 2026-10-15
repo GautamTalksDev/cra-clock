@@ -108,6 +108,8 @@ section { padding: clamp(90px, 11vw, 160px) var(--pad); position: relative; }
 .s-copy p { color: var(--ink2); }
 .privacy-note { font-size: 14.5px; padding: 14px 16px; border-radius: 14px; background: var(--card); border: 1px solid var(--hair); }
 .drop { display: grid; justify-items: center; gap: 6px; padding: 44px 24px; border-radius: 24px; background: var(--card); border: 1.5px dashed rgba(14, 15, 16, .22); cursor: pointer; text-align: center; transition: border-color .2s, background .2s, transform .2s; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.drop:focus-within { outline: 2px solid var(--red); outline-offset: 3px; }
 .drop:hover, .drop.over { border-color: var(--red); background: #fff; transform: translateY(-2px); }
 .drop b { font-size: 20px; letter-spacing: -.02em; } .drop > span { color: var(--dim); font-size: 14px; margin-bottom: 12px; }
 .ticket { width: 54px; height: 36px; border-radius: 6px; border: 2px solid var(--ink); position: relative; margin-bottom: 8px; }

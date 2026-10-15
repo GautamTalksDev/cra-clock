@@ -117,13 +117,16 @@ flowchart LR
   from when you became aware, so the early warning draft says "Detected by CRA Clock" and asks you to edit the time if you
   knew earlier. Only issues opened by a bot (the workflow token) or by the token's own account are believed.
 - **De-duplicated**: one finding per component and CVE, however many advisory ids describe it.
-- **Shareable inside the team**: each issue ends with the clock in five lines (component, CVE, detection time, both
+- **Shareable inside the team**: each issue contains the clock in five lines (component, CVE, detection time, both
   deadlines and the caveat) in a code block, ready to paste into a chat or an incident channel.
 - **Never silently clean**: if OSV advisory details or EPSS scores cannot be fetched, the advisory is marked
   `intel-incomplete`, listed in the job summary for manual review, and the job fails unless `allow-incomplete-intel: true`.
   If the CISA KEV catalog cannot be read, or comes back empty, the report says "Could not confirm exploitation status"
   (never "no actively exploited vulnerabilities") and the job exits 2.
-- **Symlinks are never followed**: symlinked files and directories in the repo are skipped.
+- **Symlinks are never followed**: symlinked files and directories in the repo are skipped. Dependency and build folders
+  (`node_modules`, `.git`, `vendor`, `dist`, `build`, `target`, `.venv`, `venv`, `__pycache__`, `.next`, `.terraform`) are
+  not walked. Anything else that could not be read (a lockfile that does not parse, a file over 50 MB, more than 400
+  lockfiles) is counted and makes the check incomplete, never clean.
 
 ## Outputs
 
@@ -135,9 +138,12 @@ flowchart LR
 | Issues labelled `cra-clock` | One per actively exploited vulnerability, with deadlines and drafts |
 | `cra-clock/badge.svg`, `cra-clock/badge.json` | Only with `badge: true` or `badge-branch`: the [README badge](#readme-badge) |
 
-Step outputs: `components`, `exploited`, `likely`, `intel-incomplete`, `kev-status`, `sbom`, `vex`, and with the badge on,
+Step outputs: `components`, `exploited`, `likely`, `intel-incomplete`, `kev-status`, `coverage`, `sbom`, `vex`, and with the badge on,
 `badge-state`, `badge-message`, `badge-svg`, `badge-json`. When the KEV catalog
-cannot be read, `exploited` is the word `unknown` (not `0`) and `kev-status` is `unknown`; otherwise `kev-status` is `ok`.
+cannot be read, `exploited` is the word `unknown` (not `0`) and `kev-status` is `unknown`; when the catalog is more than 14
+days old `kev-status` is `stale` (the summary says exploitation status could not be confirmed); otherwise it is `ok`.
+`exploited` counts findings, one per component and vulnerability; the badge and the summary headline count distinct
+vulnerabilities. `coverage` is `complete`, or `partial` when a lockfile could not be read or a limit was reached.
 
 ## Inputs
 
@@ -148,7 +154,8 @@ cannot be read, `exploited` is the word `unknown` (not `0`) and `kev-status` is 
 | `open-issues` | `true` | `true` or `false`. Open and update Article 14 issues. Use `false` on `pull_request` |
 | `fail-on` | `exploited` | `exploited`, `likely`, or `never`. Anything else is an error |
 | `epss-threshold` | `0.1` | A number from 0 to 1; EPSS at or above this is "likely". `0` is allowed. Anything else is an error |
-| `allow-incomplete-intel` | `false` | `true` lets the job pass when some advisories could not be fully checked (they are still listed) |
+| `allow-incomplete-intel` | `false` | `true` lets the job pass when some advisories could not be fully checked, or some lockfiles could not be read (they are still listed, and the badge still says so) |
+| `github-token` | empty | The token for issues and the badge branch, usually `${{ github.token }}` |
 | `output-dir` | `cra-clock` | Where files are written |
 | `badge` | `false` | `true` or `false`. Write `badge.svg` and `badge.json` to `output-dir` and set the `badge-*` outputs. No extra permission |
 | `badge-branch` | empty | Opt-in. Commit the badge to this branch so a README can show it. Must start with `cra-clock`. Needs `contents: write`. See [README badge](#readme-badge) |
@@ -167,12 +174,16 @@ Opt-in. The badge says what the last check found, with its date, and nothing els
 | A shipped component is in CISA KEV | `CRA Clock: 1 actively exploited vulnerability, checked 12 Oct 2026` |
 | Some advisories could not be fully checked | `CRA Clock: 3 advisories need manual review, checked 12 Oct 2026` |
 | The KEV catalog could not be read | `CRA Clock: exploitation status unknown, 12 Oct 2026` |
-| The KEV catalog is more than 14 days old | `CRA Clock: check stale, 12 Oct 2026` |
+| The KEV catalog is more than 14 days old (the date in its version, so a quiet fortnight at CISA reads stale too) | `CRA Clock: check stale, 12 Oct 2026` |
+| Lockfiles that could not be read or parsed, or more than one run looks at | `CRA Clock: check incomplete, 12 Oct 2026` |
 | No lockfiles, or no components in them | `CRA Clock: no lockfiles found, 12 Oct 2026` |
 | The run failed (for example, OSV was down) | `CRA Clock: check failed, 12 Oct 2026` |
 
-Only the first is green. A failed or incomplete check never reads as clean, and a run that fails outright replaces the
-badge with "check failed", so an old clean result is not left standing. It never says "safe".
+Only the first is green. A failed or incomplete check never reads as clean, and a run that fails outright (an error in
+the Action itself) replaces the badge with "check failed", so an old clean result is not left standing. A run that is
+cancelled, times out or is killed cannot do that: the badge then keeps its last result and its date. It never says
+"safe". A check that could not read every lockfile (one that cannot be parsed, more than 400 lockfiles, a file over 50 MB)
+reads `check incomplete`, and a found exploited vulnerability is red even when the catalog is stale.
 
 **Files only, no extra permission.** `badge: true` writes `badge.svg` and `badge.json` (the shields.io endpoint
 format) to `output-dir` and sets the `badge-*` outputs, for your own steps to use.
@@ -181,22 +192,38 @@ format) to `output-dir` and sets the `badge-*` outputs, for your own steps to us
 you ask for it:
 
 ```yaml
+name: cra-clock
+on:
+  push: { branches: [main] }
+  schedule: [{ cron: '17 */6 * * *' }]
 permissions: { contents: write, issues: write }   # contents: write only for badge-branch
-# ...
+concurrency: { group: cra-clock-badge }             # two runs must not overlap
+jobs:
+  cra-clock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<full-40-character-commit-sha> # vX.Y.Z
       # Pin the release by its full commit SHA (a tag can move), with the version in a comment. badge-branch needs
       # v1.1.0 or later: use that release's 40-character SHA from its release page.
       - uses: GautamTalksDev/cra-clock@<full-40-character-commit-sha> # v1.1.0
         with:
+          github-token: ${{ github.token }}
           product-name: Acme Router
           badge-branch: cra-clock-badge
 ```
 
 - The Action commits `badge.svg` and `badge.json` to that branch (it creates it if needed) through the GitHub API, and
-  nothing else: no other file and no other branch. The name must start with `cra-clock`, so it can never be `main` or a
-  branch with your code. Anything else on that branch is kept. Nothing is committed when the badge has not changed,
+  nothing else: no other file and no other branch. The name must start with `cra-clock` and be a valid branch name, and
+  the Action refuses to write to a branch that holds any other file, so it can never be `main` or a branch with your
+  code. Pick a name nothing else uses. Nothing is committed when the badge has not changed,
   so the branch moves about once a day, when the date on the badge does.
-- It is updated only by runs on your default branch (push, schedule or manual), never by pull requests, so a branch or
-  a fork cannot put its own result on your README.
+- It is updated only by a push, a schedule or a manual run on your default branch, and only while the commit that run
+  checked is still the head of that branch and no newer result is already there: never by a pull request or another
+  event, and a re-run of an old run cannot put an old result on your README. Add `concurrency: { group: cra-clock-badge }`
+  to the job so two runs do not overlap.
+- **The red badge is public.** It tells anyone who sees your README that a shipped component is actively exploited,
+  before you have a fix or have notified ENISA. If you would rather not publish that, use `badge: true` without
+  `badge-branch` and show the badge yourself.
 - `contents: write` lets the workflow token push to any branch of the repository for the length of the job. If you
   would rather not grant that, use `badge: true` without `badge-branch`.
 - If publishing is refused (403), the job summary says so and the run does not fail.

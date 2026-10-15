@@ -301,7 +301,7 @@ test('C-M2: the browser scanner treats a missing, empty or tiny KEV answer as un
   assert.equal(headline({ exploited: 2, advisories: 3, kevKnown: true }), '2 actively exploited. Your clock would be running.');
   assert.equal(headline({ exploited: 0, advisories: 0, kevKnown: false }), 'No known vulnerabilities.');
   const src = readFileSync(join(HERE, '..', 'site', 'public', 'landing.js'), 'utf8');
-  assert.match(src, /headline\(\{ exploited: ex, advisories: rows\.length, kevKnown \}\)/, 'landing.js uses the tested headline');
+  assert.match(src, /headline\(\{ exploited: ex, advisories: rows\.length, kevKnown, complete: v\.ok && kevKnown \}\)/, 'landing.js uses the tested headline');
   assert.ok(!/Nothing actively exploited/.test(src), 'no hard-coded clean headline in landing.js');
   assert.ok(!/\bkev\.cves\b/.test(src.split('// scanner')[1]), 'the scanner no longer trusts kev.cves directly');
 });

@@ -12,6 +12,12 @@ export const HOUR = 3600_000;
 export const vulnKey = (v) => [...((v && v.cves) || [])].sort()[0] || (v && v.id);
 
 /**
+ * The CVE a person should read for a finding: for an exploited one, the CVE that is in CISA KEV (an advisory can list
+ * several CVEs, and the first in sorted order may not be the exploited one). The stored clock still keys on vulnKey().
+ */
+export const shownCve = (f) => (f.tier === 'exploited' && f.kev && f.kev[0] && f.kev[0].cve) || vulnKey(f.vuln);
+
+/**
  * kevUnknown: the CISA KEV catalog could not be read (or came back empty). No advisory can then be called exploited or
  * "known": each one is marked intel-incomplete (missing "CISA KEV") unless EPSS alone already flags it as likely.
  */
@@ -20,7 +26,8 @@ export function assess(components, osvMap, details, kevMap, epssMap, { epssThres
   const epssFailed = epssMap && epssMap.failed;
   for (const c of components) {
     for (const id of osvMap.get(c.purl) || []) {
-      const d = details.get(id) || { id, cves: [], aliases: [], fixed: [], refs: [] };
+      // no details at all is a failed lookup, never "nothing to see"
+      const d = details.get(id) || { id, cves: [], aliases: [], fixed: [], refs: [], incomplete: true };
       const kevHits = kevUnknown ? [] : d.cves.filter((x) => kevMap.has(x));
       const ep = d.cves.map((x) => epssMap.get(x)).filter(Boolean).sort((a, b) => b.epss - a.epss)[0] || null;
       const missing = [];

@@ -12,12 +12,16 @@ export function dayOf(now = new Date()) {
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 }
 
-/** the CISA catalog version as a date (it reads like 2026.10.09), or null */
-export function catalogDate(v) {
+/**
+ * the CISA catalog version as a date (it reads like 2026.10.09), or null when it is not a real calendar day (2026.13.45
+ * would roll over into 2027) or a day that has not happened yet: such a catalog is not current
+ */
+export function catalogDate(v, now = Date.now()) {
   const m = /^(\d{4})\.(\d{2})\.(\d{2})$/.exec(String(v || ''));
   if (!m) return null;
-  const t = Date.UTC(+m[1], +m[2] - 1, +m[3]);
-  return Number.isFinite(t) ? t : null;
+  const t = Date.UTC(+m[1], +m[2] - 1, +m[3]), back = new Date(t);
+  if (!Number.isFinite(t) || back.getUTCFullYear() !== +m[1] || back.getUTCMonth() !== +m[2] - 1 || back.getUTCDate() !== +m[3] || t > now + 86400000) return null;
+  return t;
 }
 
 /**
@@ -26,7 +30,7 @@ export function catalogDate(v) {
  */
 export function cardVerdict({ kevKnown, kevStale, catalogVersion, truncated, review, exploitedComponents, now = Date.now() }) {
   if (!kevKnown) return { ok: false, reason: 'the KEV catalog could not be read, so exploitation status is not confirmed' };
-  const t = catalogDate(catalogVersion);
+  const t = catalogDate(catalogVersion, now);
   if (kevStale || t === null || now - t > MAX_AGE_DAYS * 86400000) return { ok: false, reason: 'the copy of the KEV catalog here is not current' };
   if (truncated) return { ok: false, reason: 'not every component or advisory was checked in the browser' };
   if (review) return { ok: false, reason: `${review} ${review === 1 ? 'advisory' : 'advisories'} could not be fully checked` };
@@ -83,7 +87,7 @@ export function cardModel({ kind, components, advisories, likely, exploited = []
     number: kind === 'exploited' ? String(n) : '0',
     headline: kind === 'exploited' ? `${comp(n)} in ${where}.` : `${comp(0)} in ${where}.`,
     checked: `Checked ${dayOf(now)} against the CISA KEV catalog ${clean(catalogVersion, 12)}, with OSV and FIRST EPSS.`,
-    stats: (kind === 'exploited' ? `${exploited.length} vulnerabilit${exploited.length === 1 ? 'y' : 'ies'} in CISA KEV \u00b7 ` : '') +
+    stats: (kind === 'exploited' ? `${new Set(exploited.map((x) => x.cve)).size} vulnerabilit${new Set(exploited.map((x) => x.cve)).size === 1 ? 'y' : 'ies'} in CISA KEV \u00b7 ` : '') +
       `${components} component${components === 1 ? '' : 's'} \u00b7 ${advisories} known advisor${advisories === 1 ? 'y' : 'ies'}` +
       (kind === 'exploited' ? '' : ` \u00b7 ${likely} likely to be exploited soon`),
     warning: kind === 'exploited' ? 'If this ships in a product on the EU market, the CRA 24 hour clock would be running.' : '',
@@ -101,7 +105,7 @@ export function cardText(m) {
   if (m.warning) lines.push(m.warning);
   for (const x of m.names.slice(0, 10)) lines.push(x);
   if (m.names.length > 10) lines.push(`and ${m.names.length - 10} more`);
-  lines.push(m.demo ? `This is CRA Clock's built-in demo project. Try it on your own lockfile, in your browser: https://${SITE}` : `Checked in the browser with CRA Clock; the lockfile never left it. https://${SITE}`);
+  lines.push(m.demo ? `This is CRA Clock's built-in demo project. Try it on your own lockfile, in your browser: https://${SITE}` : `Checked in the browser with CRA Clock. The lockfile was not uploaded to CRA Clock; package names and versions went to OSV.dev for the lookup. https://${SITE}`);
   return lines.join('\n');
 }
 
@@ -116,6 +120,15 @@ function wrapText(ctx, text, maxW) {
   }
   if (cur) out.push(cur);
   return out;
+}
+
+/** a rounded rectangle path; ctx.roundRect is missing from older browsers (before Safari 16 and Chrome 99) */
+function rrect(ctx, x, y, w, h, r) {
+  if (typeof ctx.roundRect === 'function') return ctx.roundRect(x, y, w, h, r);
+  const k = Math.min(r, w / 2, h / 2);
+  ctx.moveTo(x + k, y);
+  ctx.arcTo(x + w, y, x + w, y + h, k); ctx.arcTo(x + w, y + h, x, y + h, k); ctx.arcTo(x, y + h, x, y, k); ctx.arcTo(x, y, x + w, y, k);
+  ctx.closePath();
 }
 
 /** the Swiss station clock face, hands at ten past ten */
@@ -145,7 +158,7 @@ export function drawCard(ctx, m) {
   const red = '#e2231a', ink = '#0e0f10', ink2 = '#36383b', dim = '#6b6d72';
   ctx.fillStyle = '#f3f3f1'; ctx.fillRect(0, 0, CARD_W, CARD_H);
   ctx.fillStyle = '#ffffff';
-  ctx.beginPath(); ctx.roundRect(28, 28, CARD_W - 56, CARD_H - 56, 28); ctx.fill();
+  ctx.beginPath(); rrect(ctx, 28, 28, CARD_W - 56, CARD_H - 56, 28); ctx.fill();
   ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(14,15,16,.1)'; ctx.stroke();
   clockFace(ctx, 196, 300, 128, red);
   ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
@@ -188,7 +201,7 @@ export function drawCard(ctx, m) {
   }
   if (shown < m.names.length) { ctx.fillStyle = dim; ctx.fillText(`and ${m.names.length - shown} more`, x, y + 14, w); }
   ctx.fillStyle = dim; ctx.font = `500 17px ${FONT}`;
-  ctx.fillText(m.demo ? "CRA Clock's built-in demo project. Not legal advice." : 'The lockfile never left my browser. Not legal advice.', 72, CARD_H - 62);
+  ctx.fillText(m.demo ? "CRA Clock's built-in demo project. Not legal advice." : 'Not uploaded to CRA Clock; looked up at OSV.dev. Not legal advice.', 72, CARD_H - 62);
   ctx.textAlign = 'right'; ctx.fillStyle = ink; ctx.font = `700 18px ${FONT}`;
   ctx.fillText(SITE, CARD_W - 72, CARD_H - 62);
   ctx.textAlign = 'left';

@@ -8,9 +8,13 @@ export function kevSet(j) {
   return cves.length > KEV_MIN ? new Set(cves) : null;
 }
 
-/** the headline of a scan result */
-export function headline({ exploited, advisories, kevKnown }) {
+/**
+ * the headline of a scan result. complete: the check was complete and current (the KEV copy is fresh, every component
+ * and advisory was looked up, nothing needs manual review); without it a clean-sounding headline would be false.
+ */
+export function headline({ exploited, advisories, kevKnown, complete = true }) {
   if (exploited) return `${exploited} actively exploited. Your clock would be running.`;
+  if (!complete) return 'Partly checked. Not confirmed clean.';
   if (!advisories) return 'No known vulnerabilities.';
   return kevKnown ? 'Nothing actively exploited right now.' : 'Could not confirm exploitation status.';
 }

@@ -1,11 +1,11 @@
 // CRA Clock GitHub Action entry point. Zero dependencies (Node 24 runtime).
 import { readFileSync, writeFileSync, appendFileSync, readdirSync, lstatSync, mkdirSync } from 'node:fs';
 import { join, relative, basename } from 'node:path';
-import { isLockfileName, parseFile, dedupe } from './lockfiles.mjs';
+import { isLockfileName, parseFileChecked, dedupe } from './lockfiles.mjs';
 import { osvBatch, osvDetails, kev, epss } from './intel.mjs';
-import { assess, validAware, vulnKey } from './assess.mjs';
+import { assess, validAware, vulnKey, shownCve } from './assess.mjs';
 import { sbom, vex, issueBody, readState, summary, plain } from './outputs.mjs';
-import { badgeState, badgeSvg, badgeJson, readmeSnippet, BADGE_BRANCH, kevStale, KEV_MAX_AGE_DAYS } from './badge.mjs';
+import { badgeState, badgeSvg, badgeJson, readmeSnippet, BADGE_BRANCH, REPO, kevStale, KEV_MAX_AGE_DAYS } from './badge.mjs';
 import { createHash } from 'node:crypto';
 import { fenced, httpsUrl } from './safe.mjs';
 
@@ -13,22 +13,42 @@ export const VERSION = '1.0.0';
 const SKIP = new Set(['node_modules', '.git', 'vendor', 'dist', 'build', 'target', '.venv', 'venv', '__pycache__', '.next', '.terraform']);
 export const FAIL_ON = ['exploited', 'likely', 'never'];
 
-/** walk the repo for lockfiles. lstat, not stat: symlinked files and directories are skipped, never followed */
-export function findLockfiles(root, max = 400) {
-  const out = [];
+const MAX_LOCKFILES = 400, MAX_DIRS = 20000, MAX_DEPTH = 64, MAX_FILE_BYTES = 50 * 1024 * 1024;
+/** components and advisories one run will look up; beyond this the check says it is incomplete */
+export const MAX_COMPONENTS = 100_000, MAX_ADVISORY_IDS = 5000;
+
+/**
+ * Walk the repo for lockfiles. lstat, not stat: symlinked files and directories are skipped, never followed. The
+ * folders in SKIP (dependencies and build output) are left out on purpose. The returned array carries a hidden
+ * `coverage` list of everything else it could not look at (more lockfiles than the limit, a file over 50 MB, a folder it
+ * could not read, a tree too large to walk): anything in it means the check is incomplete, never clean.
+ */
+export function findLockfiles(root, max = MAX_LOCKFILES) {
+  const out = [], skipped = { big: 0, unreadable: 0, cap: false, tree: false };
+  let dirs = 0;
   const walk = (dir, depth) => {
-    if (depth > 8 || out.length >= max) return;
-    let names; try { names = readdirSync(dir); } catch { return; }
+    if (depth > MAX_DEPTH || ++dirs > MAX_DIRS) { skipped.tree = true; return; }
+    let names; try { names = readdirSync(dir); } catch { skipped.unreadable++; return; }
     for (const n of names) {
       if (SKIP.has(n)) continue;
       const p = join(dir, n);
-      let st; try { st = lstatSync(p); } catch { continue; }
+      let st; try { st = lstatSync(p); } catch { skipped.unreadable++; continue; }
       if (st.isSymbolicLink()) continue;
       if (st.isDirectory()) walk(p, depth + 1);
-      else if (st.isFile() && isLockfileName(n) && st.size < 50 * 1024 * 1024) out.push(p);
+      else if (st.isFile() && isLockfileName(n)) {
+        if (st.size >= MAX_FILE_BYTES) skipped.big++;
+        else if (out.length >= max) skipped.cap = true;
+        else out.push(p);
+      }
     }
   };
   walk(root, 0);
+  const coverage = [];
+  if (skipped.cap) coverage.push(`more than ${max} lockfiles were found and only the first ${max} were read`);
+  if (skipped.big) coverage.push(`${skipped.big} lockfile${skipped.big === 1 ? ' is' : 's are'} over 50 MB and ${skipped.big === 1 ? 'was' : 'were'} not read`);
+  if (skipped.unreadable) coverage.push(`${skipped.unreadable} folder${skipped.unreadable === 1 ? '' : 's'} or file${skipped.unreadable === 1 ? '' : 's'} could not be read`);
+  if (skipped.tree) coverage.push('the repository tree is too large to walk completely');
+  Object.defineProperty(out, 'coverage', { value: coverage });
   return out;
 }
 
@@ -64,13 +84,19 @@ export function readInputs() {
   };
 }
 
+/** the GitHub API of this run (GITHUB_API_URL is set by the runner; GitHub Enterprise Server has its own), https only */
+const apiBase = (env = process.env) => {
+  const u = String(env.GITHUB_API_URL || '');
+  return /^https:\/\/[A-Za-z0-9.-]{1,253}(:\d{1,5})?(\/[A-Za-z0-9._~\/-]{0,100})?$/.test(u) ? u.replace(/\/+$/, '') : 'https://api.github.com';
+};
+
 async function gh(fetcher, token, method, path, body) {
-  const r = await fetcher('https://api.github.com' + path, { method, redirect: 'error', headers: { authorization: 'Bearer ' + token, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'cra-clock', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const r = await fetcher(apiBase() + path, { method, redirect: 'error', signal: AbortSignal.timeout(60_000), headers: { authorization: 'Bearer ' + token, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'cra-clock', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   if (!r.ok) { const e = new Error(`GitHub ${method} ${path.split('?')[0]} -> ${r.status}`); e.status = r.status; throw e; }
   return r.status === 204 ? null : r.json();
 }
 
-export const issueTitle = (f) => `CRA Art. 14: actively exploited ${plain(vulnKey(f.vuln), 60)} in ${plain(f.component.name, 120)} ${plain(f.component.version, 60)}`.replace(/\s+/g, ' ').trim().slice(0, 240);
+export const issueTitle = (f) => `CRA Art. 14: actively exploited ${plain(shownCve(f), 60)} in ${plain(f.component.name, 120)} ${plain(f.component.version, 60)}`.replace(/\s+/g, ' ').trim().slice(0, 240);
 
 const isBot = (i) => !!(i && i.user && i.user.type === 'Bot');
 
@@ -124,17 +150,26 @@ export async function syncIssues(token, repo, findings, opts, fetcher = fetch) {
 /** the git blob id of a text, so an unchanged badge is not committed again */
 export const blobSha = (text) => createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest('hex');
 
+/** the events that may update the badge: a run of the default branch on its own, never one that something else started */
+const BADGE_EVENTS = new Set(['push', 'schedule', 'workflow_dispatch']);
+
 /**
- * Whether this run may update the badge branch: never from a pull request, only from the default branch, so a branch or
- * a pull request can never put its own result on the README.
+ * Whether this run may update the badge branch: only a push, a schedule or a manual run, only from the default branch,
+ * and only while the commit it checked is still that branch's head. A pull request, a branch, a re-run of an old run and
+ * a slow older run can therefore never put their result on the README in place of the current one.
  */
 export async function badgeTarget(fetcher, token, repo, env = process.env) {
-  if (/^pull_request/.test(env.GITHUB_EVENT_NAME || '')) return { skip: 'pull request runs never update the badge' };
+  if (!BADGE_EVENTS.has(env.GITHUB_EVENT_NAME || '')) return { skip: 'only push, schedule and manual runs update the badge' };
   let def = null;
   try { const ev = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')); def = ev && ev.repository && ev.repository.default_branch; } catch {}
   if (typeof def !== 'string' || !def) { try { def = (await gh(fetcher, token, 'GET', `/repos/${repo}`)).default_branch; } catch {} }
-  if (typeof def !== 'string' || !def) return { skip: 'the default branch could not be determined' };
+  if (typeof def !== 'string' || !/^[A-Za-z0-9._\/-]{1,100}$/.test(def)) return { skip: 'the default branch could not be determined' };
   if (env.GITHUB_REF !== `refs/heads/${def}`) return { skip: `the badge is only updated from ${def}` };
+  const sha = env.GITHUB_SHA || '';
+  if (!/^[0-9a-f]{40}$/.test(sha)) return { skip: 'the commit of this run is not known' };
+  let head = null;
+  try { head = ((await gh(fetcher, token, 'GET', `/repos/${repo}/git/ref/heads/${def.split('/').map(encodeURIComponent).join('/')}`)).object || {}).sha; } catch {}
+  if (head !== sha) return { skip: `this run checked ${sha.slice(0, 7)}, which is not the head of ${def} now` };
   return { ok: true };
 }
 
@@ -142,7 +177,7 @@ export async function badgeTarget(fetcher, token, repo, env = process.env) {
  * Commit badge.svg and badge.json to `branch` (created if missing) with the Git Data API. Only that branch is ever
  * written, and only those two files; anything else on it is kept. Nothing is committed when both files are unchanged.
  */
-export async function publishBadge(fetcher, token, repo, branch, files, message) {
+export async function publishBadge(fetcher, token, repo, branch, files, message, { checkedAt = null } = {}) {
   if (!BADGE_BRANCH.test(branch)) throw new Error('refusing to write to ' + branch);
   for (let attempt = 0; ; attempt++) {
     let ref = null;
@@ -151,9 +186,16 @@ export async function publishBadge(fetcher, token, repo, branch, files, message)
     if (ref) {
       parent = ref.object && ref.object.sha;
       if (!/^[0-9a-f]{40}$/.test(String(parent))) throw new Error('unexpected answer for the badge branch');
-      baseTree = (await gh(fetcher, token, 'GET', `/repos/${repo}/git/commits/${parent}`)).tree.sha;
+      const tip = await gh(fetcher, token, 'GET', `/repos/${repo}/git/commits/${parent}`);
+      baseTree = tip.tree.sha;
       if (!/^[0-9a-f]{40}$/.test(String(baseTree))) throw new Error('unexpected answer for the badge branch');
+      // a result that is already there and newer than this run's wins: an old run finishing late must not overwrite it
+      const was = /^Checked (\d{4}-\d{2}-\d{2}T[\d:.]+Z)/m.exec(String(tip.message || ''));
+      if (checkedAt && was && Date.parse(was[1]) > checkedAt) return { newer: true };
       const have = new Map(((await gh(fetcher, token, 'GET', `/repos/${repo}/git/trees/${baseTree}`)).tree || []).map((e) => [e.path, e.sha]));
+      // the badge branch is for the badge alone: a branch that holds anything else is somebody's code, never written to
+      const extra = [...have.keys()].filter((p) => !files.some((f) => f.path === p));
+      if (extra.length) throw new Error(`${branch} holds other files (${plain(extra[0], 60)}), so CRA Clock will not write to it: use a branch of its own`);
       if (files.every((f) => have.get(f.path) === blobSha(f.content))) return { unchanged: true };
     }
     const tree = await gh(fetcher, token, 'POST', `/repos/${repo}/git/trees`, { ...(baseTree ? { base_tree: baseTree } : {}), tree: files.map((f) => ({ path: f.path, mode: '100644', type: 'blob', content: f.content })) });
@@ -191,16 +233,16 @@ export async function emitBadge(state, { outDir, branch, token, fetcher, log, ca
   const done = () => ({ notes, snippet });
   if (!branch) return done();
   const repo = env.GITHUB_REPOSITORY || '';
-  if (!token || !/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(repo)) { notes.push('The badge was not published: no token or repository in this run.'); return done(); }
+  if (!token || !REPO.test(repo)) { notes.push('The badge was not published: no token or repository in this run.'); return done(); }
   try {
     const target = await badgeTarget(fetcher, token, repo, env);
     if (!target.ok) { notes.push(`The badge was not published: ${target.skip}.`); return done(); }
     const message = `CRA Clock badge: ${state.message}\n\nChecked ${checkedAt}${sha ? ' at ' + sha : ''}.${runUrl ? '\nRun: ' + runUrl : ''}`;
-    const r = await publishBadge(fetcher, token, repo, branch, [{ path: 'badge.svg', content: svg }, { path: 'badge.json', content: json }], message);
+    const r = await publishBadge(fetcher, token, repo, branch, [{ path: 'badge.svg', content: svg }, { path: 'badge.json', content: json }], message, { checkedAt: now });
     snippet = readmeSnippet(repo, branch);
-    notes.push(r.unchanged ? `The badge on ${branch} already says: ${state.message}.` : `Badge published to ${branch}: ${state.message}.`);
+    notes.push(r.newer ? `The badge was not changed: ${branch} already holds a newer result.` : r.unchanged ? `The badge on ${branch} already says: ${state.message}.` : `Badge published to ${branch}: ${state.message}.`);
   } catch (e) {
-    const msg = e && e.status === 403 ? `The badge was not published: GitHub returned 403. Publishing to ${branch} needs contents: write.` : `The badge was not published: ${String(e && e.message).slice(0, 160)}`;
+    const msg = e && e.status === 403 ? `The badge was not published: GitHub returned 403. Publishing to ${branch} needs contents: write for the job's token (a branch rule or the rate limit can also cause this).` : e && e.status === 404 ? `The badge was not published: GitHub returned 404. The job's token cannot see this repository's contents; it needs contents: write.` : `The badge was not published: ${String(e && e.message).slice(0, 160)}`;
     notes.push(msg);
     log(annotation('warning', msg, 400));
   }
@@ -223,10 +265,23 @@ export async function run({ root = process.env.GITHUB_WORKSPACE || process.cwd()
   const opts = readInputs();
   const outDir = join(root, input('output-dir', 'cra-clock'));
   const files = findLockfiles(root);
-  const comps = dedupe(files.flatMap((f) => parseFile(basename(f), readFileSync(f, 'utf8'), relative(root, f).replace(/\\/g, '/'))));
+  // everything the check could not look at, so that the result can say it is incomplete instead of clean
+  const coverage = [...files.coverage];
+  const parsed = [], unread = [];
+  for (const f of files) {
+    const rel = relative(root, f).replace(/\\/g, '/');
+    try {
+      const r = parseFileChecked(basename(f), readFileSync(f, 'utf8'), rel);
+      if (r.error) unread.push(rel); else for (const c of r.components) parsed.push(c);
+    } catch { unread.push(rel); }
+  }
+  if (unread.length) coverage.push(`${unread.length} lockfile${unread.length === 1 ? '' : 's'} could not be read or parsed (first: ${plain(unread[0], 100)})`);
+  let comps = dedupe(parsed);
+  if (comps.length > MAX_COMPONENTS) { coverage.push(`only the first ${MAX_COMPONENTS} of ${comps.length} components were checked`); comps = comps.slice(0, MAX_COMPONENTS); }
   log(`cra-clock ${VERSION}: ${comps.length} components in ${files.length} lockfiles`);
   const osv = await osvBatch(comps, fetcher);
-  const ids = [...new Set([...osv.values()].flat())];
+  let ids = [...new Set([...osv.values()].flat())];
+  if (ids.length > MAX_ADVISORY_IDS) { coverage.push(`only the first ${MAX_ADVISORY_IDS} of ${ids.length} advisories were looked up`); ids = ids.slice(0, MAX_ADVISORY_IDS); }
   const details = await osvDetails(ids, fetcher);
   // An unreadable or empty KEV catalog is "unknown", never "nothing is exploited": the report says so and the job exits 2.
   let kv, kevUnknown = false;
@@ -239,6 +294,10 @@ export async function run({ root = process.env.GITHUB_WORKSPACE || process.cwd()
   writeFileSync(join(outDir, 'vex.cdx.json'), JSON.stringify(vex(findings, { tool: VERSION }), null, 2));
   const exploited = findings.filter((f) => f.tier === 'exploited');
   const incomplete = findings.filter((f) => f.tier === 'intel-incomplete');
+  // distinct vulnerabilities (a finding is one component and one vulnerability, so one CVE in three components is 3 findings)
+  const exploitedVulns = new Set(exploited.map(shownCve)).size;
+  // a KEV catalog more than 14 days old cannot vouch for "nothing exploited": the badge, the summary and the outputs all say so
+  const stale = !kevUnknown && kevStale(kv.catalogVersion, now);
   let issues = [];
   const notes = [];
   const token = input('github-token');
@@ -254,31 +313,35 @@ export async function run({ root = process.env.GITHUB_WORKSPACE || process.cwd()
   }
   // with the KEV catalog unknown every advisory is incomplete; the summary already says so, and allow-incomplete-intel would not help
   if (!kevUnknown && incomplete.length) notes.push(`${incomplete.length} advisor${incomplete.length === 1 ? 'y' : 'ies'} could not be fully checked and need${incomplete.length === 1 ? 's' : ''} manual review.${opts.allowIncompleteIntel ? ' allow-incomplete-intel is true, so this does not fail the job.' : ' The job fails until this is resolved or allow-incomplete-intel: true is set.'}`);
+  for (const c of coverage) notes.push(`Incomplete: ${c}.`);
+  if (stale) notes.push(`The CISA KEV catalog read in this run (version ${plain(kv.catalogVersion || 'unknown', 32)}) is more than ${KEV_MAX_AGE_DAYS} days old, so exploitation status could not be confirmed.${opts.badge ? ' The badge says check stale, not clean.' : ''}`);
   let badge = null;
   if (opts.badge) {
-    // a KEV catalog more than 14 days old cannot vouch for "nothing exploited": the badge says check stale instead
-    const stale = !kevUnknown && kevStale(kv.catalogVersion, now);
-    if (stale) notes.push(`The CISA KEV catalog read in this run (version ${plain(kv.catalogVersion || 'unknown', 32)}) is more than ${KEV_MAX_AGE_DAYS} days old, so the badge says check stale, not clean.`);
-    const state = badgeState({ kevUnknown, kevStale: stale, lockfiles: files.length, components: comps.length, exploited: exploited.length, incomplete: incomplete.length, now });
+    const state = badgeState({ kevUnknown, kevStale: stale, partial: coverage.length, lockfiles: files.length, components: comps.length, exploited: exploitedVulns, incomplete: incomplete.length, now });
     const b = await emitBadge(state, { outDir, branch: opts.badgeBranch, token, fetcher, log, catalogVersion: kv.catalogVersion, now });
     notes.push(...b.notes);
     badge = { state: state.state, message: state.message, snippet: b.snippet };
   }
-  let sum = summary(findings, comps, { files, kevMeta: { catalogVersion: kv.catalogVersion }, kevUnknown, notes });
+  let sum = summary(findings, comps, { files, kevMeta: { catalogVersion: kv.catalogVersion }, kevUnknown, kevStale: stale, coverage, notes });
   // built from the validated repository and branch names only, so it is printed as is, in a code block
   if (badge && badge.snippet) sum += ['', '### README badge', '', 'Paste this into your README (public repositories):', '', ...fenced([badge.snippet], 'markdown'), ''].join('\n');
   writeFileSync(join(outDir, 'report.md'), sum);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, sum + '\n');
   setOutput('components', comps.length); setOutput('exploited', kevUnknown ? 'unknown' : exploited.length); setOutput('likely', findings.filter((f) => f.tier === 'likely').length);
-  setOutput('intel-incomplete', incomplete.length); setOutput('kev-status', kevUnknown ? 'unknown' : 'ok');
+  setOutput('intel-incomplete', incomplete.length); setOutput('kev-status', kevUnknown ? 'unknown' : stale ? 'stale' : 'ok'); setOutput('coverage', coverage.length ? 'partial' : 'complete');
   setOutput('sbom', join(outDir, 'sbom.cdx.json')); setOutput('vex', join(outDir, 'vex.cdx.json'));
-  log(kevUnknown ? 'could not confirm exploitation status: the CISA KEV catalog could not be read' : exploited.length ? `${exploited.length} actively exploited: CRA Article 14 clock running` : 'no actively exploited vulnerabilities');
+  log(kevUnknown ? 'could not confirm exploitation status: the CISA KEV catalog could not be read'
+    : exploited.length ? `${exploitedVulns} actively exploited: CRA Article 14 clock running`
+    : stale ? `could not confirm exploitation status: the CISA KEV catalog is more than ${KEV_MAX_AGE_DAYS} days old`
+    : coverage.length ? `partly checked, not confirmed clean: ${coverage.join('; ')}`
+    : !files.length ? 'no lockfiles found' : !comps.length ? 'no components found' : 'no actively exploited vulnerabilities');
   const reasons = [];
   if (kevUnknown) reasons.push(KEV_NOTE);
   if (opts.failOn !== 'never' && exploited.length) reasons.push('Actively exploited vulnerability in a shipped component. See the CRA Clock issue or job summary.');
   if (opts.failOn === 'likely' && findings.some((f) => f.tier === 'likely')) reasons.push('Vulnerability above the EPSS threshold in a shipped component.');
   if (incomplete.length && !kevUnknown && !opts.allowIncompleteIntel) reasons.push(`Vulnerability intelligence incomplete for ${incomplete.length} advisor${incomplete.length === 1 ? 'y' : 'ies'}: manual review needed (see the job summary). Set allow-incomplete-intel: true to not fail on this.`);
-  return { components: comps, findings, issues, notes, fail: reasons.length > 0, outage: kevUnknown, kevUnknown, reasons };
+  if (coverage.length && !kevUnknown && !opts.allowIncompleteIntel) reasons.push(`The check was incomplete: ${coverage.join('; ')}. Fix that, or set allow-incomplete-intel: true to not fail on this.`);
+  return { components: comps, findings, issues, notes, fail: reasons.length > 0, outage: kevUnknown, kevUnknown, kevStale: stale, coverage, reasons };
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split(/[\\/]/).pop())) {

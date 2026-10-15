@@ -87,14 +87,14 @@
     </div>
     <div class="s-tool">
       <label class="drop" id="drop" for="file">
-        <input type="file" id="file" hidden>
+        <input type="file" id="file" class="vh">
         <span class="ticket" aria-hidden="true"><i></i></span>
         <b>Drop a lockfile here</b><span>or click to choose one</span>
         <button type="button" class="btn ghost sm" id="demo">Try a vulnerable demo project</button>
       </label>
     </div>
     <div class="result" id="result" hidden>
-      <div class="r-head"><div><b id="rTitle"></b><span id="rSub"></span></div><div class="r-clock" id="rClock"></div></div>
+      <div class="r-head"><div><b id="rTitle" aria-live="polite"></b><span id="rSub"></span></div><div class="r-clock" id="rClock"></div></div>
       <div class="r-stats" id="rStats" hidden></div>
       <p class="r-note" id="rNote" hidden></p>
       <div class="r-next" id="rNext" hidden></div>

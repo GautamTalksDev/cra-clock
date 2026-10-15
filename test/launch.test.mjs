@@ -181,7 +181,7 @@ test('fork PRs: a 403 on issue creation degrades to summary-only with a clear no
 test('issue titles: control characters and newlines from advisory data are stripped', () => {
   const t = issueTitle(exploitedFinding({ component: { name: 'evil\npkg\r\u0007\u2028x', version: '1\t2', files: [] }, vuln: { id: 'GHSA-1', cves: [], fixed: [], refs: [] } }));
   assert.ok(!/[\u0000-\u001f\u007f\u2028\u2029]/.test(t));
-  assert.equal(t, 'CRA Art. 14: actively exploited GHSA-1 in evil pkg x 1 2');
+  assert.equal(t, 'CRA Art. 14: actively exploited CVE-2021-44228 in evil pkg x 1 2', 'the CVE that is in KEV, not the advisory id');
   assert.equal(plain('a`b\u0000c'), "a'b c");
 });
 

@@ -1,7 +1,7 @@
 // CycloneDX 1.6 SBOM and VEX, and the markdown the Action writes (issue bodies, job summary, ENISA drafts).
 // Everything that came from an advisory or a lockfile is untrusted text: md() neutralizes markdown, HTML and @mentions,
 // plain() and fenced() keep it inside the draft code blocks, and fields with a known shape are validated again here.
-import { clock, fmtRemaining, vulnKey } from './assess.mjs';
+import { clock, fmtRemaining, vulnKey, shownCve } from './assess.mjs';
 import { md, plain, codeSpan, fenced, severity, isoDate, version as validVersion, httpsUrl, encodeId } from './safe.mjs';
 
 export { md, plain, codeSpan };
@@ -39,7 +39,7 @@ export function vex(findings, { tool }) {
 /** issue body for one actively exploited finding; the hidden state line keeps the detection time across runs */
 export function issueBody(f, { awareAt, product, runUrl, now = Date.now() }) {
   const c = clock(awareAt, now);
-  const cve = vulnKey(f.vuln);
+  const cve = shownCve(f); // the CVE that is in KEV, not just the first one of the advisory
   const k = f.kev[0] || {};
   const kevDate = isoDate(k.dateAdded);
   const sev = severity(f.vuln.severity);
@@ -122,15 +122,26 @@ export function readState(body) {
   } catch { return null; }
 }
 
-export function summary(findings, components, { files, kevMeta = {}, kevUnknown = false, notes = [] }) {
+export function summary(findings, components, { files, kevMeta = {}, kevUnknown = false, kevStale = false, coverage = [], notes = [] }) {
   const ex = findings.filter((f) => f.tier === 'exploited'), li = findings.filter((f) => f.tier === 'likely');
   const inc = findings.filter((f) => f.tier === 'intel-incomplete');
+  // one CVE in three components is three findings but one vulnerability
+  const exv = new Set(ex.map(shownCve)).size;
   const lines = [
     `## CRA Clock`,
     ``,
     kevUnknown ? `### Could not confirm exploitation status`
-      : ex.length ? `### ${ex.length} actively exploited ${ex.length === 1 ? 'vulnerability' : 'vulnerabilities'}: the CRA Article 14 clock is running` : `### No actively exploited vulnerabilities`,
+      : ex.length ? `### ${exv} actively exploited ${exv === 1 ? 'vulnerability' : 'vulnerabilities'}: the CRA Article 14 clock is running${ex.length === exv ? '' : ` (${ex.length} affected components)`}`
+      : kevStale ? `### Could not confirm exploitation status`
+      : coverage.length ? `### Partly checked: not confirmed clean`
+      : !files.length ? `### No lockfiles found`
+      : !components.length ? `### No components found`
+      : `### No actively exploited vulnerabilities`,
     ``,
+    ...(!kevUnknown && !ex.length && kevStale ? [`The CISA Known Exploited Vulnerabilities catalog copy read in this run (version ${md(kevMeta.catalogVersion, 20)}) is more than 14 days old, so CRA Clock cannot vouch that nothing is exploited. This is **not** a clean result. Re-run the job later, or check each advisory against the CISA KEV catalog by hand.`, ``] : []),
+    ...(!kevUnknown && !ex.length && !kevStale && coverage.length ? [`Not everything could be checked: ${coverage.map((c) => md(c, 200)).join('; ')}. This is **not** a clean result.`, ``] : []),
+    ...(!kevUnknown && !ex.length && !kevStale && !coverage.length && !files.length ? [`No lockfile was found in this checkout, so nothing was scanned. Check that the job runs actions/checkout first and that the lockfiles are not in a folder CRA Clock skips (node_modules, vendor, dist, build, target, .git and similar). This is **not** a clean result.`, ``] : []),
+    ...(!kevUnknown && !ex.length && !kevStale && !coverage.length && files.length && !components.length ? [`The lockfiles listed no pinned components, so nothing was scanned. This is **not** a clean result.`, ``] : []),
     ...(kevUnknown ? [`The CISA Known Exploited Vulnerabilities catalog could not be read, or it came back empty. CRA Clock cannot tell whether any advisory is actively exploited, so this is **not** a clean result and the Article 14 clock could not be evaluated. Re-run the job, or check each advisory against the CISA KEV catalog by hand.`, ``] : []),
     kevUnknown
       ? `Scanned ${components.length} components from ${files.length} lockfile${files.length === 1 ? '' : 's'} against OSV and EPSS. The CISA KEV catalog could not be read.`
@@ -141,7 +152,7 @@ export function summary(findings, components, { files, kevMeta = {}, kevUnknown 
   ];
   if (ex.length || li.length) {
     lines.push(`| | Component | Vulnerability | EPSS | Fixed in |`, `|---|---|---|---|---|`);
-    for (const f of [...ex, ...li].slice(0, 50)) lines.push(`| ${f.tier === 'exploited' ? 'EXPLOITED' : 'likely'} | ${codeSpan(f.component.name, 80)} ${md(f.component.version, 40)} | ${md(vulnKey(f.vuln), 40)} | ${f.epss && Number.isFinite(f.epss.epss) ? (f.epss.epss * 100).toFixed(1) + '%' : ''} | ${md((f.vuln.fixed || []).map(validVersion).filter(Boolean).slice(0, 5).join(', '), 80)} |`);
+    for (const f of [...ex, ...li].slice(0, 50)) lines.push(`| ${f.tier === 'exploited' ? 'EXPLOITED' : 'likely'} | ${codeSpan(f.component.name, 80)} ${md(f.component.version, 40)} | ${md(shownCve(f), 40)} | ${f.epss && Number.isFinite(f.epss.epss) ? (f.epss.epss * 100).toFixed(1) + '%' : ''} | ${md((f.vuln.fixed || []).map(validVersion).filter(Boolean).slice(0, 5).join(', '), 80)} |`);
     if (ex.length + li.length > 50) lines.push(``, `${ex.length + li.length - 50} more not shown.`);
     lines.push(``);
   }
