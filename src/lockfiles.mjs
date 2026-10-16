@@ -261,7 +261,8 @@ export function sniff(text) {
   const t = String(text || '').slice(0, 200_000);
   const head = t.trimStart();
   if (head.startsWith('{')) {
-    let j; try { j = JSON.parse(t); } catch { return null; }
+    // the whole text: a renamed JSON lockfile is usually far over the 200 KB the text checks below look at
+    let j; try { j = JSON.parse(String(text || '')); } catch { return null; }
     if (j && typeof j === 'object') {
       if ('lockfileVersion' in j) return 'package-lock.json';
       if (j._meta && (j.default || j.develop)) return 'Pipfile.lock';

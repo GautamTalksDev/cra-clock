@@ -148,7 +148,9 @@ export async function epss(cves, fetcher = fetch) {
       const j = await getJson(fetcher, `${EPSS}?cve=${chunk.join(',')}`);
       if (!j || !Array.isArray(j.data)) throw new Error('EPSS answer without a data list');
       for (const d of j.data) {
-        const e = Number(d && d.epss), p = Number(d && d.percentile);
+        const raw = d && d.epss;
+        const e = (typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '')) ? Number(raw) : NaN;
+        const p = Number(d && d.percentile);
         // a malformed score is a failed lookup, never a low one
         if (d && /^CVE-\d{4}-\d{4,}$/.test(d.cve) && Number.isFinite(e) && e >= 0 && e <= 1) m.set(d.cve, { epss: e, percentile: Number.isFinite(p) ? p : null });
       }

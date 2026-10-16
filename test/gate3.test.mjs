@@ -85,3 +85,8 @@ test('gate 16 Oct round 3: git, file, URL, workspace and dev sources are counted
     [['pkg:cargo/serde@1.0.0'], 1]);
   assert.deepEqual(purls('go.mod', lines('module x', 'require (', '  golang.org/x/net v0.1.0', '  a.b/c v1.0.0', ')', 'replace golang.org/x/net => golang.org/x/net v0.30.0')), [['pkg:golang/a.b/c@v1.0.0'], 1]);
 });
+
+test('gate 16 Oct round 5: a renamed JSON lockfile over 200 KB is still recognised', async () => {
+  const { sniff } = await import('../src/lockfiles.mjs');
+  assert.equal(sniff(JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/a': { version: '1.0.0', big: 'x'.repeat(300000) } } })), 'package-lock.json');
+});

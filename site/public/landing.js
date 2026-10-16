@@ -140,7 +140,9 @@ async function scan(kind, text, label) {
   if (parsed.error) { message(`Could not read this file as ${kind} (${parsed.error}). Nothing here is confirmed clean.`); return; }
   const skippedEntries = parsed.skipped || 0;
   const comps = dedupe(parsed.components);
-  if (!comps.length) return message(`No pinned components found in ${label}.`);
+  if (!comps.length) return message(skippedEntries
+    ? `${skippedEntries} entr${skippedEntries === 1 ? 'y' : 'ies'} in ${label} could not be checked (unpinned, git, path, URL or replaced sources). Nothing here is confirmed clean.`
+    : `No pinned components found in ${label}.`);
   message(`Scanning ${comps.length} components from ${label}...`);
   try {
     const checked = comps.slice(0, MAX_COMPONENTS);
@@ -162,7 +164,7 @@ async function scan(kind, text, label) {
     const ep = new Map(), epFailed = new Set();
     for (let i = 0; i < allCves.length; i += 100) {
       const chunk = allCves.slice(i, i + 100);
-      try { const j = await getJson(`https://api.first.org/data/v1/epss?cve=${chunk.join(',')}`); if (!j || !Array.isArray(j.data)) throw new Error('no data'); for (const d of j.data) { const v = Number(d && d.epss); if (d && /^CVE-\d{4}-\d{4,}$/.test(d.cve) && Number.isFinite(v) && v >= 0 && v <= 1) ep.set(d.cve, v); } chunk.forEach((c) => { if (!ep.has(c)) epFailed.add(c); }); }
+      try { const j = await getJson(`https://api.first.org/data/v1/epss?cve=${chunk.join(',')}`); if (!j || !Array.isArray(j.data)) throw new Error('no data'); for (const d of j.data) { const raw = d && d.epss; const v = (typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '')) ? Number(raw) : NaN; if (d && /^CVE-\d{4}-\d{4,}$/.test(d.cve) && Number.isFinite(v) && v >= 0 && v <= 1) ep.set(d.cve, v); } chunk.forEach((c) => { if (!ep.has(c)) epFailed.add(c); }); }
       catch { chunk.forEach((c) => epFailed.add(c)); }
     }
     const all = [];
