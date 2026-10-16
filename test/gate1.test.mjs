@@ -102,9 +102,13 @@ test('gate 1: no lockfile, or none with components, is never headlined as "no ac
   assert.equal(r.fail, false);
   assert.ok(report(root).includes('### No lockfiles found') && report(root).includes('**not** a clean result'));
   assert.equal(readBadge(root).message, 'no lockfiles found, 12 Oct 2026');
-  root = repo({ 'package-lock.json': '{}' });
+  root = repo({ 'package-lock.json': JSON.stringify({ lockfileVersion: 3, packages: { '': { name: 'x' } } }) });
   await run({ root, fetcher: net().fetcher, ...quiet });
   assert.ok(report(root).includes('### No components found'));
+  assert.ok(!report(root).includes('### No actively exploited vulnerabilities'));
+  // gate 16 Oct: a file that parses but is not a lockfile is unreadable, so the check is incomplete
+  root = repo({ 'package-lock.json': '{}' });
+  await run({ root, fetcher: net().fetcher, ...quiet });
   assert.ok(!report(root).includes('### No actively exploited vulnerabilities'));
 });
 

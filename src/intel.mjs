@@ -16,6 +16,7 @@ export const KEV_MIN_ENTRIES = 1000;
  * GET or POST for JSON with bounded retries: at most `tries` attempts, and it always ends by returning or throwing.
  * 5xx, 429, network errors, unparsable bodies and bodies that fail `validate` are retried; other 4xx are final.
  */
+const MAX_BODY = 32 * 1024 * 1024;
 async function getJson(fetcher, url, init, { tries = 3, delayMs = 2000, validate } = {}) {
   let last;
   for (let i = 0; i < tries; i++) {
@@ -23,7 +24,11 @@ async function getJson(fetcher, url, init, { tries = 3, delayMs = 2000, validate
     try {
       const r = await fetcher(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(60_000) });
       if (r.ok) {
-        const j = await r.json();
+        const len = Number(r.headers?.get?.('content-length') || 0);
+        if (len > MAX_BODY) { last = new Error(`${url} -> body too large`); final = true; break; }
+        const text = await r.text();
+        if (text.length > MAX_BODY) { last = new Error(`${url} -> body too large`); final = true; break; }
+        const j = JSON.parse(text);
         if (validate) validate(j); // a 200 that is not the expected document counts as a failure and is retried
         return j;
       }

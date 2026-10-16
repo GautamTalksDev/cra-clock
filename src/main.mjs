@@ -98,7 +98,7 @@ async function gh(fetcher, token, method, path, body) {
 
 export const issueTitle = (f) => `CRA Art. 14: actively exploited ${plain(shownCve(f), 60)} in ${plain(f.component.name, 120)} ${plain(f.component.version, 60)}`.replace(/\s+/g, ' ').trim().slice(0, 240);
 
-const isBot = (i) => !!(i && i.user && i.user.type === 'Bot');
+const isBot = (i) => !!(i && i.user && i.user.type === 'Bot' && i.user.login === 'github-actions[bot]');
 
 /** the account a personal access token acts as; null for the workflow's own token, which cannot call /user */
 async function tokenLogin(fetcher, token) {
@@ -115,8 +115,10 @@ export async function syncIssues(token, repo, findings, opts, fetcher = fetch) {
   if (!ex.length) return [];
   const now = opts.now ?? Date.now();
   const existing = [];
-  for (let page = 1; page <= 10; page++) {
+  for (let page = 1; ; page++) {
+    if (page > 100) throw new Error('more than 10000 cra-clock issues; refusing to guess which clocks exist');
     const batch = await gh(fetcher, token, 'GET', `/repos/${repo}/issues?labels=cra-clock&state=all&per_page=100&page=${page}`);
+    if (!Array.isArray(batch)) throw new Error('GitHub issues answer was not a list');
     existing.push(...batch.filter((i) => !i.pull_request));
     if (batch.length < 100) break;
   }
@@ -258,7 +260,7 @@ export async function failureBadge({ root = process.env.GITHUB_WORKSPACE || proc
   return emitBadge(badgeState({ failed: true, now }), { outDir: join(root, input('output-dir', 'cra-clock')), branch, token: input('github-token'), fetcher, log, now, env });
 }
 
-export const FORK_NOTE = 'CRA Clock could not open or update issues (GitHub returned 403). This is expected on pull requests from forks, where the workflow token is read-only. Findings are in this summary only. Set open-issues: false for pull_request events, and let the push or schedule run open the issues.';
+export const FORK_NOTE = 'CRA Clock could not open or update issues (GitHub returned 403: a read-only token on a fork pull request, a token without issues: write, or a GitHub rate limit). Issues were NOT synced on this run. Findings are in this summary only. Set open-issues: false for pull_request events, and let the push or schedule run open the issues.';
 export const KEV_NOTE = 'Could not confirm exploitation status: the CISA KEV catalog could not be read, or it came back empty. This is not a clean result. Re-run the job, or check each advisory against the CISA KEV catalog by hand.';
 
 export async function run({ root = process.env.GITHUB_WORKSPACE || process.cwd(), fetcher = fetch, log = console.log, retryDelayMs, now = Date.now() } = {}) {

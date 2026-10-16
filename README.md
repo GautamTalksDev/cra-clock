@@ -70,13 +70,13 @@ jobs:
   clock:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: GautamTalksDev/cra-clock@v1
         with:
           product-name: Acme Router
           open-issues: ${{ github.event_name != 'pull_request' }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}                  # keep the SBOM and VEX when the clock fails the job
         with: { name: cra-clock, path: cra-clock/ }
 ```
@@ -155,7 +155,7 @@ vulnerabilities. `coverage` is `complete`, or `partial` when a lockfile could no
 | `fail-on` | `exploited` | `exploited`, `likely`, or `never`. Anything else is an error |
 | `epss-threshold` | `0.1` | A number from 0 to 1; EPSS at or above this is "likely". `0` is allowed. Anything else is an error |
 | `allow-incomplete-intel` | `false` | `true` lets the job pass when some advisories could not be fully checked, or some lockfiles could not be read (they are still listed, and the badge still says so) |
-| `github-token` | empty | The token for issues and the badge branch, usually `${{ github.token }}` |
+| `github-token` | `${{ github.token }}` | The token for issues and the badge branch, usually `${{ github.token }}` |
 | `output-dir` | `cra-clock` | Where files are written |
 | `badge` | `false` | `true` or `false`. Write `badge.svg` and `badge.json` to `output-dir` and set the `badge-*` outputs. No extra permission |
 | `badge-branch` | empty | Opt-in. Commit the badge to this branch so a README can show it. Must start with `cra-clock`. Needs `contents: write`. See [README badge](#readme-badge) |

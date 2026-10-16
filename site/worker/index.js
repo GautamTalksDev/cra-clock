@@ -48,7 +48,8 @@ export default {
         // hijacked feed URL counts as a failure instead of being followed.
         const up = await fetch(KEV, { cf: { cacheTtl: FAIL_TTL }, redirect: 'manual' });
         if (up.ok) {
-          body = kevBody(await up.json()); // null for an empty or truncated catalog
+          const t = await up.text();
+          body = t.length > 32 * 1024 * 1024 ? null : kevBody(JSON.parse(t)); // null for an empty or truncated catalog
           if (!body) console.error('kev: upstream catalog empty or truncated');
         } else console.error('kev: upstream status', up.status);
       } catch (e) { body = null; console.error('kev: upstream fetch failed', String(e?.message || e).slice(0, 200)); }

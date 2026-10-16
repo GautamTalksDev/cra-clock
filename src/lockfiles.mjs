@@ -24,10 +24,10 @@ export function npmLock(text, file = 'package-lock.json') {
       const name = p.name || path.split('node_modules/').pop();
       out.push(comp('npm', name, p.version, file, path === 'node_modules/' + name && directs.has(name)));
     }
-  } else if (j.dependencies) {
+  } else if (j.dependencies && typeof j.dependencies === 'object') {
     const walk = (deps, top) => { for (const [n, d] of Object.entries(deps || {})) { out.push(comp('npm', n, d.version, file, top)); walk(d.dependencies, false); } };
     walk(j.dependencies, true);
-  }
+  } else throw new Error('no packages or dependencies section');
   return out.filter(Boolean);
 }
 
@@ -36,7 +36,8 @@ export function yarnLock(text, file = 'yarn.lock') {
   let names = null;
   for (const line of text.split(/\r?\n/)) {
     if (/^\S/.test(line) && line.endsWith(':') && !line.startsWith('#') && !line.startsWith('__metadata')) {
-      names = line.slice(0, -1).split(',').map((s) => s.trim().replace(/^"|"$/g, '')).map((s) => s.slice(0, s.lastIndexOf('@')) || s);
+      names = line.slice(0, -1).split(',').map((s) => s.trim().replace(/^"|"$/g, '')).map((s) => s.slice(0, s.lastIndexOf('@')) || s)
+        .map((s) => (s.includes('@npm:') ? s.slice(s.indexOf('@npm:') + 5) : s));
     } else if (names && /^\s+version:?\s+/.test(line)) {
       const v = line.trim().replace(/^version:?\s+/, '').replace(/^"|"$/g, '');
       out.push(comp('npm', names[0], v, file));
@@ -53,8 +54,10 @@ export function pnpmLock(text, file = 'pnpm-lock.yaml') {
     if (/^(packages|snapshots):\s*$/.test(line)) { inPk = line.startsWith('packages'); continue; }
     if (/^\S/.test(line)) { inPk = false; continue; }
     if (!inPk) continue;
-    const m = line.match(/^ {2}'?\/?((?:@[^/@\s]+\/)?[^@\s/][^@\s]*)@([^():'\s]+)/);
+    const m = line.match(/^ {2}'?\/?((?:@[^/@\s]+\/)?[^@\s/][^@\s]*)@([^():'\s]+)/) ||
+      line.match(/^ {2}'?\/((?:@[^/@\s]+\/)?[^@\s/]+)\/(\d[^/():'\s_]*)(?:_[^:'\s]*)?'?:\s*$/);
     if (m) out.push(comp('npm', m[1], m[2], file));
+    else if (/^ {2}\S.*:\s*$/.test(line)) throw new Error('a package key could not be read');
   }
   return out.filter(Boolean);
 }
@@ -120,7 +123,7 @@ export function gemfileLock(text, file = 'Gemfile.lock') {
     if (/^ {2}specs:/.test(line)) { specs = true; continue; }
     if (/^\S/.test(line)) specs = false;
     const m = specs && line.match(/^ {4}([A-Za-z0-9_.-]+) \(([^)\s]+)\)$/);
-    if (m) out.push(comp('RubyGems', m[1], m[2], file));
+    if (m) out.push(comp('RubyGems', m[1], m[2].replace(/-(?:x86|x64|x86_64|aarch64|arm|arm64|armv7|universal|java|jruby|mswin|mswin32|mingw|mingw32|darwin|linux|musl|freebsd)(?:[-_.][A-Za-z0-9_.-]*)?$/, ''), file));
   }
   return out.filter(Boolean);
 }
@@ -173,10 +176,24 @@ export function sniff(text) {
 /** true only for the lockfile names in PARSERS itself; a file called "constructor" or "toString" must not reach Object.prototype */
 export const isLockfileName = (name) => Object.hasOwn(PARSERS, name);
 
+// a lockfile that really lists no dependencies (only the project itself)
+function emptyOk(basename, text) {
+  if (!String(text || '').trim()) return true;
+  if (basename === 'package-lock.json' || basename === 'npm-shrinkwrap.json') {
+    try { const j = JSON.parse(text); return !!(j.packages && Object.keys(j.packages).every((k) => k === '')) || !!(j.dependencies && !Object.keys(j.dependencies).length); } catch { return false; }
+  }
+  if (basename === 'go.mod') return !/^\s*require\b/m.test(text);
+  return false;
+}
+
 /** like parseFile, but it says when the file could not be read as its format: { components, error } */
 export function parseFileChecked(basename, text, path = basename) {
   if (!isLockfileName(basename)) return { components: [], error: null };
-  try { return { components: PARSERS[basename](text, path), error: null }; } catch (e) { return { components: [], error: String((e && e.message) || e).slice(0, 120) }; }
+  try {
+    const components = PARSERS[basename](text, path);
+    if (!components.length && basename !== 'requirements.txt' && !emptyOk(basename, text)) return { components, error: 'no components could be read from a non-empty file' };
+    return { components, error: null };
+  } catch (e) { return { components: [], error: String((e && e.message) || e).slice(0, 120) }; }
 }
 
 export function parseFile(basename, text, path = basename) { return parseFileChecked(basename, text, path).components; }
