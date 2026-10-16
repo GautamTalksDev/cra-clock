@@ -108,7 +108,7 @@ flowchart LR
 ```
 
 - **Lockfiles**: `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `requirements.txt` (`==` pins; other lines make the check partial),
-  `poetry.lock`, `Pipfile.lock`, `go.mod`, `Cargo.lock`, `Gemfile.lock`, `composer.lock`, `gradle.lockfile`.
+  `poetry.lock`, `Pipfile.lock`, `go.mod`, `Cargo.lock`, `Gemfile.lock`, `composer.lock`, `gradle.lockfile`. go.mod lists the modules it requires; transitive modules missing from an older go.mod (and go.sum) are not read. Entries from git, path or URL sources, replaced Go modules and unpinned requirements are listed as not checked, and the result is then partial, never clean.
 - **Signal, not noise**: only CISA KEV evidence (reliable evidence of exploitation in the wild) starts the clock. High EPSS
   is a warning. Everything else is counted in the report and listed in the VEX.
 - **The clock never resets**: the time CRA Clock first detected the KEV listing is stored in the issue, keyed by component

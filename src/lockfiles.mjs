@@ -21,6 +21,11 @@ const done = (out, skipped = 0) => {
   return list;
 };
 const SEMVERISH = /^v?\d[0-9A-Za-z.+_-]*$/;
+// npm "resolved": absent (older files, bundled), or a registry tarball (".../-/name-1.0.0.tgz"). git, file and other URLs are
+// not the registry package of that name, so they are counted, never looked up under its name.
+const registryTarball = (r) => r === undefined || r === null || (typeof r === 'string' && /^https?:\/\/[^\s]+\/-\/[^/\s]+\.tgz(?:[?#].*)?$/.test(r));
+// yarn descriptors with a protocol other than npm: (git, http, file, link, portal, workspace, exec, patch)
+const YARN_PROTOCOL = /^(?:git\+|git:|github:|https?:|file:|link:|portal:|workspace:|exec:|patch:)/;
 
 export function npmLock(text, file = 'package-lock.json') {
   const j = JSON.parse(text);
@@ -35,11 +40,11 @@ export function npmLock(text, file = 'package-lock.json') {
       if (p.link) continue;
       if (!path.includes('node_modules/')) continue; // a workspace folder: its own dependencies are listed separately
       const name = p.name || path.split('node_modules/').pop();
-      if (!p.version || !SEMVERISH.test(p.version)) { skipped++; continue; }
+      if (!p.version || !SEMVERISH.test(p.version) || !registryTarball(p.resolved)) { skipped++; continue; }
       out.push(comp('npm', name, p.version, file, path === 'node_modules/' + name && directs.has(name)));
     }
   } else if (j && j.dependencies && typeof j.dependencies === 'object') {
-    const walk = (deps, top) => { for (const [n, d] of Object.entries(deps || {})) { if (d && d.version && SEMVERISH.test(d.version)) out.push(comp('npm', n, d.version, file, top)); else skipped++; walk(d && d.dependencies, false); } };
+    const walk = (deps, top) => { for (const [n, d] of Object.entries(deps || {})) { if (d && d.version && SEMVERISH.test(d.version) && registryTarball(d.resolved)) out.push(comp('npm', n, d.version, file, top)); else skipped++; walk(d && d.dependencies, false); } };
     walk(j.dependencies, true);
   } else if (!(j && 'lockfileVersion' in j)) throw new Error('no packages or dependencies section');
   return done(out, skipped);
@@ -55,8 +60,22 @@ export function yarnLock(text, file = 'yarn.lock') {
       const raw = line.slice(0, -1).split(',').map((s) => s.trim().replace(/^"|"$/g, ''));
       // a patch entry (yarn berry) repeats a package that has its own npm entry
       if (raw.every((s) => s.includes('@patch:'))) { names = null; continue; }
-      names = raw.map((s) => s.slice(0, s.lastIndexOf('@')) || s).map((s) => (s.includes('@npm:') ? s.slice(s.indexOf('@npm:') + 5) : s));
-      if (!names[0] || /[:\s]/.test(names[0].replace(/^@/, ''))) { skipped++; names = null; }
+      // a workspace is the project itself, not a dependency
+      if (raw.some((s) => /@workspace:/.test(s))) { names = null; continue; }
+      // name@range, name@npm:range, alias@npm:real@range; anything with another protocol is not a registry package
+      const parsed = raw.map((s) => {
+        const at = s.indexOf('@', 1);
+        if (at < 0) return null;
+        let name = s.slice(0, at), range = s.slice(at + 1);
+        if (range.startsWith('npm:')) {
+          range = range.slice(4);
+          const real = range.indexOf('@', 1);
+          if (real > 0 && !/^[~^<>=\d*]/.test(range)) { name = range.slice(0, real); range = range.slice(real + 1); }
+        }
+        return YARN_PROTOCOL.test(range) || /^[a-z][a-z0-9+.-]*:/i.test(range) || /[:\s]/.test(name.replace(/^@/, '')) ? null : name;
+      });
+      names = parsed[0] ? parsed : null;
+      if (!names) skipped++;
     } else if (names && /^\s+version:?\s+/.test(line)) {
       const v = line.trim().replace(/^version:?\s+/, '').replace(/^"|"$/g, '');
       if (SEMVERISH.test(v)) out.push(comp('npm', names[0], v, file)); else skipped++;
@@ -71,15 +90,18 @@ export function pnpmLock(text, file = 'pnpm-lock.yaml') {
   const out = [];
   let skipped = 0;
   let inPk = false;
+  const ver = text.match(/^lockfileVersion:\s*'?(\d+)/m);
+  const v5 = ver && Number(ver[1]) < 6;
+  // v5: [host]/name/version[_peers]; v6+: [/]name@version[(peers)]. The name never has a /<digit> segment.
+  const V5 = /^(?:[A-Za-z0-9.-]+\.[A-Za-z]{2,})?\/((?:@[^/@\s]+\/)?[^@\s/]+)\/(\d[^/():\s_]*)(?:_\S*)?$/;
+  const V6 = /^\/?((?:@[^/@\s]+\/)?[^@\s/][^@\s/]*)@([^():\s]+)(?:\(.*\))?$/;
   for (const line of text.split(/\r?\n/)) {
     if (/^(packages|snapshots):/.test(line)) { inPk = line.startsWith('packages') && !/\{\}\s*$/.test(line); continue; }
     if (/^\S/.test(line)) { inPk = false; continue; }
     if (!inPk || !/^ {2}\S.*:\s*$/.test(line)) continue;
     const key = line.trim().replace(/:\s*$/, '').replace(/^'|'$/g, '');
-    // v6+: [/]name@version[(peers)]; v5: [host]/name/version[_peers]
-    let m = key.match(/^\/?((?:@[^/@\s]+\/)?[^@\s/][^@\s]*)@([^():\s]+)/);
-    if (!m) m = key.match(/^(?:[A-Za-z0-9.-]+\.[A-Za-z]{2,})?\/((?:@[^/@\s]+\/)?[^@\s/]+)\/(\d[^/():\s_]*)(?:_\S*)?$/);
-    if (m && SEMVERISH.test(m[2])) out.push(comp('npm', m[1], m[2], file)); else skipped++;
+    const m = v5 ? key.match(V5) : key.match(V6);
+    if (m && SEMVERISH.test(m[2]) && !/\/\d/.test(m[1])) out.push(comp('npm', m[1], m[2], file)); else skipped++;
   }
   return done(out, skipped);
 }
@@ -98,14 +120,31 @@ export function requirements(text, file = 'requirements.txt') {
 
 export function poetryLock(text, file = 'poetry.lock') {
   if (String(text).trim() && !/^\[\[package\]\]/m.test(text) && !/^\[metadata\]/m.test(text) && !/^package\s*=\s*\[\s*\]/m.test(text)) throw new Error('not a poetry.lock');
+  // one record per [[package]] block, emitted at the end of the block so a [package.source] of type git, url, directory or
+  // file (not the PyPI package of that name) is counted instead
   const out = [];
-  let name = null;
+  let skipped = 0;
+  let cur = null, section = null;
+  const flush = () => {
+    if (cur && cur.name && cur.version) {
+      if (cur.sourceType && cur.sourceType !== 'legacy') skipped++; else out.push(comp('PyPI', cur.name, cur.version, file));
+    }
+    cur = null;
+  };
   for (const line of text.split(/\r?\n/)) {
-    if (line.trim() === '[[package]]') { name = null; continue; }
-    const n = line.match(/^name\s*=\s*"([^"]+)"/); if (n) { name = n[1]; continue; }
-    const v = line.match(/^version\s*=\s*"([^"]+)"/); if (v && name) { out.push(comp('PyPI', name, v[1], file)); name = null; }
+    const t = line.trim();
+    if (t === '[[package]]') { flush(); cur = {}; section = 'package'; continue; }
+    if (/^\[/.test(t)) { section = t === '[package.source]' ? 'source' : 'other'; if (section === 'other' && !/^\[package\./.test(t)) flush(); continue; }
+    if (!cur) continue;
+    if (section === 'package') {
+      const n = line.match(/^name\s*=\s*"([^"]+)"/); if (n) cur.name = n[1];
+      const v = line.match(/^version\s*=\s*"([^"]+)"/); if (v) cur.version = v[1];
+    } else if (section === 'source') {
+      const s = line.match(/^type\s*=\s*"([^"]+)"/); if (s) cur.sourceType = s[1];
+    }
   }
-  return done(out);
+  flush();
+  return done(out, skipped);
 }
 
 export function pipfileLock(text, file = 'Pipfile.lock') {
@@ -124,40 +163,61 @@ export function goMod(text, file = 'go.mod') {
   const out = [];
   let skipped = 0;
   let block = null;
+  const replaced = [];
   for (let line of text.split(/\r?\n/)) {
     line = line.replace(/\/\/.*/, '').trim();
-    const open = line.match(/^(require|replace)\s*\($/);
+    const open = line.match(/^(require|replace|exclude|retract)\s*\($/);
     if (open) { block = open[1]; continue; }
     if (block && line === ')') { block = null; continue; }
-    if (block === 'replace' || /^replace\s/.test(line)) { if (line) skipped++; continue; } // a replaced module is not what OSV is asked about
+    if (block === 'replace' || /^replace\s/.test(line)) {
+      // "old [v] => new [v]": the module that is built is not the one required, so it is counted, not looked up
+      const r = line.replace(/^replace\s+/, '').match(/^(\S+)(?:\s+(v\S+))?\s*=>/);
+      if (r) { replaced.push([r[1], r[2] || null]); skipped++; }
+      continue;
+    }
     const m = (block ? line : line.replace(/^require\s+/, '')).match(/^(\S+)\s+(v\S+)$/);
     if ((block === 'require' || /^require\s/.test(line)) && m) out.push(comp('Go', m[1], m[2], file));
   }
-  return done(out, skipped);
+  const kept = out.filter((c) => !c || !replaced.some(([n, v]) => n === c.name && (!v || v === c.version)));
+  return done(kept, skipped);
 }
 
 export function cargoLock(text, file = 'Cargo.lock') {
   if (String(text).trim() && !/^\[\[package\]\]/m.test(text) && !/^version\s*=\s*\d+/m.test(text)) throw new Error('not a Cargo.lock');
+  // only crates from a registry are looked up; git crates are counted; a crate with no source is this workspace itself
   const out = [];
-  let name = null;
+  let skipped = 0;
+  let cur = null;
+  const flush = () => {
+    if (cur && cur.name && cur.version && cur.source !== undefined) {
+      if (/^(?:registry|sparse)\+/.test(cur.source)) out.push(comp('crates.io', cur.name, cur.version, file)); else skipped++;
+    }
+    cur = null;
+  };
   for (const line of text.split(/\r?\n/)) {
-    if (line.trim() === '[[package]]') { name = null; continue; }
-    const n = line.match(/^name\s*=\s*"([^"]+)"/); if (n) { name = n[1]; continue; }
-    const v = line.match(/^version\s*=\s*"([^"]+)"/); if (v && name) { out.push(comp('crates.io', name, v[1], file)); name = null; }
+    if (line.trim() === '[[package]]') { flush(); cur = {}; continue; }
+    if (/^\[/.test(line.trim())) { flush(); continue; }
+    if (!cur) continue;
+    const n = line.match(/^name\s*=\s*"([^"]+)"/); if (n) cur.name = n[1];
+    const v = line.match(/^version\s*=\s*"([^"]+)"/); if (v) cur.version = v[1];
+    const s = line.match(/^source\s*=\s*"([^"]+)"/); if (s) cur.source = s[1];
   }
-  return done(out);
+  flush();
+  return done(out, skipped);
 }
 
 export function gemfileLock(text, file = 'Gemfile.lock') {
   if (String(text).trim() && !/^ {2}specs:/m.test(text)) throw new Error('not a Gemfile.lock');
   const out = [];
   let skipped = 0;
-  let specs = false;
+  let specs = false, section = null;
   for (const line of text.split(/\r?\n/)) {
+    if (/^\S/.test(line)) { section = line.trim(); specs = false; continue; }
     if (/^ {2}specs:/.test(line)) { specs = true; continue; }
-    if (/^\S/.test(line)) specs = false;
     if (!specs || !/^ {4}\S/.test(line)) continue;
     const m = line.match(/^ {4}([A-Za-z0-9_.-]+) \(([^)\s]+)\)$/);
+    // GIT and PATH specs are not the rubygems.org gem of that name
+    if (section !== 'GEM') { if (m) skipped++; continue; }
     if (m) out.push(comp('RubyGems', m[1], m[2].replace(/-(?:x86|x64|x86_64|aarch64|arm|arm64|armv7|universal|java|jruby|mswin|mswin32|mingw|mingw32|darwin|linux|musl|freebsd)(?:[-_.][A-Za-z0-9_.-]*)?$/, ''), file));
     else skipped++;
   }
@@ -180,8 +240,14 @@ export function gradleLock(text, file = 'gradle.lockfile') {
 export function composerLock(text, file = 'composer.lock') {
   const j = JSON.parse(text), out = [];
   if (!j || (!Array.isArray(j.packages) && !Array.isArray(j['packages-dev']))) throw new Error('not a composer.lock');
-  for (const sec of ['packages', 'packages-dev']) for (const p of j[sec] || []) out.push(comp('Packagist', p && p.name, String((p && p.version) || '').replace(/^v/, ''), file, false));
-  return done(out);
+  let skipped = 0;
+  for (const sec of ['packages', 'packages-dev']) for (const p of j[sec] || []) {
+    const v = String((p && p.version) || '').replace(/^v/, '');
+    // dev-main, 1.0.x-dev: a branch, not a release OSV can match
+    if (/^dev-|-dev$|\.x(?:-|$)/.test(v) || !SEMVERISH.test(v)) { skipped++; continue; }
+    out.push(comp('Packagist', p && p.name, v, file, false));
+  }
+  return done(out, skipped);
 }
 
 export const PARSERS = {

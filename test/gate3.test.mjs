@@ -64,3 +64,24 @@ test('gate 16 Oct: yarn aliases are checked as the real package', () => {
   const t = lines('# yarn lockfile v1', '', '"foo@npm:lodash@^4":', '  version "4.17.20"', '', '"bar@npm:@babel/core@^7":', '  version "7.0.0"');
   assert.deepEqual(parseFileChecked('yarn.lock', t).components.map((c) => c.purl), ['pkg:npm/lodash@4.17.20', 'pkg:npm/%40babel/core@7.0.0']);
 });
+
+test('gate 16 Oct round 3: git, file, URL, workspace and dev sources are counted, never looked up under the registry name', () => {
+  const purls = (f, t) => { const r = parseFileChecked(f, t); assert.equal(r.error, null, f); return [r.components.map((c) => c.purl), r.skipped]; };
+  assert.deepEqual(purls('pnpm-lock.yaml', lines('lockfileVersion: 5.4', 'packages:', '  /react-dom/18.2.0_react@18.2.0:', '    resolution: {}', '  /@x/y/1.0.0_react@18.2.0:', '    resolution: {}')),
+    [['pkg:npm/react-dom@18.2.0', 'pkg:npm/%40x/y@1.0.0'], 0]);
+  assert.deepEqual(purls('pnpm-lock.yaml', lines("lockfileVersion: '6.0'", 'packages:', '  /react-dom@18.2.0(react@18.2.0):', '    resolution: {}')), [['pkg:npm/react-dom@18.2.0'], 0]);
+  assert.deepEqual(purls('package-lock.json', JSON.stringify({ lockfileVersion: 3, packages: { '': {},
+    'node_modules/lodash': { version: '4.17.0', resolved: 'git+ssh://git@github.com/lodash/lodash.git#abc' },
+    'node_modules/x': { version: '1.0.0', resolved: 'https://example.com/x.tgz' },
+    'node_modules/ok': { version: '1.0.0', resolved: 'https://registry.npmjs.org/ok/-/ok-1.0.0.tgz' } } })), [['pkg:npm/ok@1.0.0'], 2]);
+  assert.deepEqual(purls('yarn.lock', lines('# yarn lockfile v1', '', 'lodash@git+https://github.com/lodash/lodash.git:', '  version "4.17.0"', '', '"my-app@workspace:.":', '  version: 0.0.0-use.local', '', '"foo@file:../foo::locator=my-app%40workspace%3A.":', '  version: 1.0.0', '', 'ok@^1.0.0:', '  version "1.0.0"')),
+    [['pkg:npm/ok@1.0.0'], 2]);
+  assert.deepEqual(purls('Gemfile.lock', lines('GIT', '  remote: https://github.com/rails/rails.git', '  specs:', '    rails (7.0.0)', '', 'PATH', '  remote: .', '  specs:', '    mygem (0.1.0)', '', 'GEM', '  remote: https://rubygems.org/', '  specs:', '    rack (2.2.3)')),
+    [['pkg:gem/rack@2.2.3'], 2]);
+  assert.deepEqual(purls('composer.lock', JSON.stringify({ packages: [{ name: 'a/b', version: 'dev-main' }, { name: 'c/d', version: '1.0.x-dev' }, { name: 'e/f', version: 'v2.1.0' }] })), [['pkg:composer/e/f@2.1.0'], 2]);
+  assert.deepEqual(purls('poetry.lock', lines('[[package]]', 'name = "requests"', 'version = "2.0.0"', '', '[package.source]', 'type = "git"', 'url = "https://github.com/psf/requests"', '', '[[package]]', 'name = "six"', 'version = "1.16.0"', '', '[package.dependencies]', 'x = "*"', '', '[metadata]', 'lock-version = "2.0"')),
+    [['pkg:pypi/six@1.16.0'], 1]);
+  assert.deepEqual(purls('Cargo.lock', lines('version = 3', '', '[[package]]', 'name = "app"', 'version = "0.1.0"', '', '[[package]]', 'name = "serde"', 'version = "1.0.0"', 'source = "registry+https://github.com/rust-lang/crates.io-index"', '', '[[package]]', 'name = "foo"', 'version = "0.2.0"', 'source = "git+https://github.com/x/foo#abc"')),
+    [['pkg:cargo/serde@1.0.0'], 1]);
+  assert.deepEqual(purls('go.mod', lines('module x', 'require (', '  golang.org/x/net v0.1.0', '  a.b/c v1.0.0', ')', 'replace golang.org/x/net => golang.org/x/net v0.30.0')), [['pkg:golang/a.b/c@v1.0.0'], 1]);
+});

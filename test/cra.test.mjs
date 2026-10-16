@@ -20,7 +20,7 @@ test('lockfile parsers: npm v3 and v1, yarn, pnpm, pip, poetry, Pipfile, go, car
   assert.equal(L.poetryLock('[[package]]\nname = "urllib3"\nversion = "1.26.4"\n\n[[package]]\nname = "idna"\nversion = "3.1"\n').length, 2);
   assert.equal(L.pipfileLock(JSON.stringify({ default: { pyyaml: { version: '==5.3' } }, develop: {} }))[0].purl, 'pkg:pypi/pyyaml@5.3');
   assert.deepEqual(L.goMod('module x\ngo 1.22\nrequire (\n\tgolang.org/x/net v0.17.0 // indirect\n\tgithub.com/a/b v1.2.3\n)\nrequire github.com/c/d v0.1.0\n').map((c) => c.purl), ['pkg:golang/golang.org/x/net@v0.17.0', 'pkg:golang/github.com/a/b@v1.2.3', 'pkg:golang/github.com/c/d@v0.1.0']);
-  assert.equal(L.cargoLock('[[package]]\nname = "openssl"\nversion = "0.10.30"\n')[0].purl, 'pkg:cargo/openssl@0.10.30');
+  assert.equal(L.cargoLock('[[package]]\nname = "openssl"\nversion = "0.10.30"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n')[0].purl, 'pkg:cargo/openssl@0.10.30');
   assert.equal(L.gemfileLock('GEM\n  remote: x\n  specs:\n    rails (6.1.0)\n      actionpack (= 6.1.0)\n    nokogiri (1.10.0)\n\nPLATFORMS\n').length, 2);
   assert.equal(L.composerLock(JSON.stringify({ packages: [{ name: 'guzzlehttp/guzzle', version: 'v7.0.0' }] }))[0].purl, 'pkg:composer/guzzlehttp/guzzle@7.0.0');
   assert.equal(L.gradleLock('# lock\norg.apache.logging.log4j:log4j-core:2.14.1=compileClasspath,runtimeClasspath\nempty=\n')[0].purl, 'pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1');
