@@ -23,8 +23,8 @@ something you ship is actively exploited it opens an issue with the Article 14 d
 Add these steps to a job (the full workflow, with the schedule, permissions and artifact upload, is under [Install](#install)):
 
 ```yaml
-- uses: actions/checkout@v5
-- uses: GautamTalksDev/cra-clock@v1
+- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+- uses: GautamTalksDev/cra-clock@v1   # pin a release commit SHA in production, see below
   with: { product-name: Acme Router }
 ```
 
@@ -107,7 +107,7 @@ flowchart LR
     X --> V[CycloneDX VEX<br/>in_triage + evidence]
 ```
 
-- **Lockfiles**: `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `requirements.txt` (pinned),
+- **Lockfiles**: `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `requirements.txt` (`==` pins; other lines make the check partial),
   `poetry.lock`, `Pipfile.lock`, `go.mod`, `Cargo.lock`, `Gemfile.lock`, `composer.lock`, `gradle.lockfile`.
 - **Signal, not noise**: only CISA KEV evidence (reliable evidence of exploitation in the wild) starts the clock. High EPSS
   is a warning. Everything else is counted in the report and listed in the VEX.
@@ -115,7 +115,7 @@ flowchart LR
   and CVE (not by the order OSV lists its advisory ids in), so re-runs update the countdown instead of restarting it.
   Close the issue when the final report is filed. That time is when CRA Clock detected the listing: your legal 24 hours run
   from when you became aware, so the early warning draft says "Detected by CRA Clock" and asks you to edit the time if you
-  knew earlier. Only issues opened by a bot (the workflow token) or by the token's own account are believed.
+  knew earlier. Only issues opened by the workflow token (`github-actions[bot]`) or by a personal access token's own account are believed; a GitHub App token is not supported for issues yet. Closing an issue means the final report is filed: CRA Clock leaves a closed issue alone.
 - **De-duplicated**: one finding per component and CVE, however many advisory ids describe it.
 - **Shareable inside the team**: each issue contains the clock in five lines (component, CVE, detection time, both
   deadlines and the caveat) in a code block, ready to paste into a chat or an incident channel.

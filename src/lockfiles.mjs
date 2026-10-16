@@ -1,5 +1,5 @@
 // Lockfile parsers -> components [{ ecosystem, name, version, purl, file, direct? }]. Zero dependencies.
-// Each parser is defensive: malformed input yields fewer components, never an exception that stops the scan.
+// A file without its format's shape throws (reported as unreadable); entries that cannot be checked are counted in .skipped.
 
 const enc = (s) => encodeURIComponent(s).replace(/%40/g, '@').replace(/%2F/g, '/');
 const purl = {
@@ -13,66 +13,91 @@ const purl = {
 };
 const comp = (ecosystem, name, version, file, direct) => (name && version ? { ecosystem, name, version, purl: purl[ecosystem](name, version), file, ...(direct !== undefined ? { direct } : {}) } : null);
 
+// Gate 16 Oct: each parser checks that the file has its format's shape (or throws: the file is unreadable), and counts the
+// entries it saw but could not check (git, path, URL or unpinned sources). Those are a coverage note, never silently clean.
+const done = (out, skipped = 0) => {
+  const list = out.filter(Boolean);
+  Object.defineProperty(list, 'skipped', { value: skipped + (out.length - list.length), enumerable: false });
+  return list;
+};
+const SEMVERISH = /^v?\d[0-9A-Za-z.+_-]*$/;
+
 export function npmLock(text, file = 'package-lock.json') {
   const j = JSON.parse(text);
   const out = [];
-  if (j.packages) {
+  let skipped = 0;
+  if (j && j.packages && typeof j.packages === 'object') {
     const root = j.packages[''] || {};
     const directs = new Set([...Object.keys(root.dependencies || {}), ...Object.keys(root.devDependencies || {})]);
     for (const [path, p] of Object.entries(j.packages)) {
-      if (!path || p.link) continue;
+      if (!path) continue;
+      if (!p || typeof p !== 'object') throw new Error('a package entry is not an object');
+      if (p.link) continue;
+      if (!path.includes('node_modules/')) continue; // a workspace folder: its own dependencies are listed separately
       const name = p.name || path.split('node_modules/').pop();
+      if (!p.version || !SEMVERISH.test(p.version)) { skipped++; continue; }
       out.push(comp('npm', name, p.version, file, path === 'node_modules/' + name && directs.has(name)));
     }
-  } else if (j.dependencies && typeof j.dependencies === 'object') {
-    const walk = (deps, top) => { for (const [n, d] of Object.entries(deps || {})) { out.push(comp('npm', n, d.version, file, top)); walk(d.dependencies, false); } };
+  } else if (j && j.dependencies && typeof j.dependencies === 'object') {
+    const walk = (deps, top) => { for (const [n, d] of Object.entries(deps || {})) { if (d && d.version && SEMVERISH.test(d.version)) out.push(comp('npm', n, d.version, file, top)); else skipped++; walk(d && d.dependencies, false); } };
     walk(j.dependencies, true);
-  } else throw new Error('no packages or dependencies section');
-  return out.filter(Boolean);
+  } else if (!(j && 'lockfileVersion' in j)) throw new Error('no packages or dependencies section');
+  return done(out, skipped);
 }
 
 export function yarnLock(text, file = 'yarn.lock') {
+  if (String(text).trim() && !/^# yarn lockfile v1/m.test(text) && !/^__metadata:/m.test(text) && !/^"?[^\s#][^\n]*@[^\n]*:\s*$/m.test(text)) throw new Error('not a yarn.lock');
   const out = [];
+  let skipped = 0;
   let names = null;
   for (const line of text.split(/\r?\n/)) {
     if (/^\S/.test(line) && line.endsWith(':') && !line.startsWith('#') && !line.startsWith('__metadata')) {
-      names = line.slice(0, -1).split(',').map((s) => s.trim().replace(/^"|"$/g, '')).map((s) => s.slice(0, s.lastIndexOf('@')) || s)
-        .map((s) => (s.includes('@npm:') ? s.slice(s.indexOf('@npm:') + 5) : s));
+      const raw = line.slice(0, -1).split(',').map((s) => s.trim().replace(/^"|"$/g, ''));
+      // a patch entry (yarn berry) repeats a package that has its own npm entry
+      if (raw.every((s) => s.includes('@patch:'))) { names = null; continue; }
+      names = raw.map((s) => s.slice(0, s.lastIndexOf('@')) || s).map((s) => (s.includes('@npm:') ? s.slice(s.indexOf('@npm:') + 5) : s));
+      if (!names[0] || /[:\s]/.test(names[0].replace(/^@/, ''))) { skipped++; names = null; }
     } else if (names && /^\s+version:?\s+/.test(line)) {
       const v = line.trim().replace(/^version:?\s+/, '').replace(/^"|"$/g, '');
-      out.push(comp('npm', names[0], v, file));
+      if (SEMVERISH.test(v)) out.push(comp('npm', names[0], v, file)); else skipped++;
       names = null;
     }
   }
-  return out.filter(Boolean);
+  return done(out, skipped);
 }
 
 export function pnpmLock(text, file = 'pnpm-lock.yaml') {
+  if (String(text).trim() && !/^lockfileVersion:/m.test(text)) throw new Error('not a pnpm-lock.yaml');
   const out = [];
+  let skipped = 0;
   let inPk = false;
   for (const line of text.split(/\r?\n/)) {
-    if (/^(packages|snapshots):\s*$/.test(line)) { inPk = line.startsWith('packages'); continue; }
+    if (/^(packages|snapshots):/.test(line)) { inPk = line.startsWith('packages') && !/\{\}\s*$/.test(line); continue; }
     if (/^\S/.test(line)) { inPk = false; continue; }
-    if (!inPk) continue;
-    const m = line.match(/^ {2}'?\/?((?:@[^/@\s]+\/)?[^@\s/][^@\s]*)@([^():'\s]+)/) ||
-      line.match(/^ {2}'?\/((?:@[^/@\s]+\/)?[^@\s/]+)\/(\d[^/():'\s_]*)(?:_[^:'\s]*)?'?:\s*$/);
-    if (m) out.push(comp('npm', m[1], m[2], file));
-    else if (/^ {2}\S.*:\s*$/.test(line)) throw new Error('a package key could not be read');
+    if (!inPk || !/^ {2}\S.*:\s*$/.test(line)) continue;
+    const key = line.trim().replace(/:\s*$/, '').replace(/^'|'$/g, '');
+    // v6+: [/]name@version[(peers)]; v5: [host]/name/version[_peers]
+    let m = key.match(/^\/?((?:@[^/@\s]+\/)?[^@\s/][^@\s]*)@([^():\s]+)/);
+    if (!m) m = key.match(/^(?:[A-Za-z0-9.-]+\.[A-Za-z]{2,})?\/((?:@[^/@\s]+\/)?[^@\s/]+)\/(\d[^/():\s_]*)(?:_\S*)?$/);
+    if (m && SEMVERISH.test(m[2])) out.push(comp('npm', m[1], m[2], file)); else skipped++;
   }
-  return out.filter(Boolean);
+  return done(out, skipped);
 }
 
 export function requirements(text, file = 'requirements.txt') {
   const out = [];
+  let skipped = 0;
   for (let line of text.split(/\r?\n/)) {
-    line = line.replace(/#.*/, '').trim();
-    const m = line.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*==\s*([A-Za-z0-9._+!-]+)/);
-    if (m) out.push(comp('PyPI', m[1], m[2], file, true));
+    line = line.replace(/(^|\s)#.*/, '').trim().replace(/\\$/, '').trim();
+    if (!line || /^--?(hash|i|index-url|extra-index-url|f|find-links|trusted-host|no-index|pre|prefer-binary|only-binary|no-binary|require-hashes)\b/.test(line)) continue;
+    const m = line.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*==\s*([A-Za-z0-9._+!-]+)\s*(;.*|--hash\S*.*)?$/);
+    if (m) out.push(comp('PyPI', m[1], m[2], file, true)); else skipped++; // -r, -c, -e, >=, ~=, URL and bare names
   }
-  return out.filter(Boolean);
+  return done(out, skipped);
 }
 
 export function poetryLock(text, file = 'poetry.lock') {
+  if (String(text).trim() && !/^\[\[package\]\]/m.test(text) && !/^\[metadata\]/m.test(text) && !/^package\s*=\s*\[\s*\]/m.test(text)) throw new Error('not a poetry.lock');
   const out = [];
   let name = null;
   for (const line of text.split(/\r?\n/)) {
@@ -80,32 +105,39 @@ export function poetryLock(text, file = 'poetry.lock') {
     const n = line.match(/^name\s*=\s*"([^"]+)"/); if (n) { name = n[1]; continue; }
     const v = line.match(/^version\s*=\s*"([^"]+)"/); if (v && name) { out.push(comp('PyPI', name, v[1], file)); name = null; }
   }
-  return out.filter(Boolean);
+  return done(out);
 }
 
 export function pipfileLock(text, file = 'Pipfile.lock') {
   const j = JSON.parse(text), out = [];
+  if (!j || typeof j !== 'object' || (!j._meta && !j.default && !j.develop)) throw new Error('not a Pipfile.lock');
+  let skipped = 0;
   for (const sec of ['default', 'develop']) for (const [n, d] of Object.entries(j[sec] || {})) {
-    const v = (d.version || '').replace(/^==/, '');
-    out.push(comp('PyPI', n, v, file, sec === 'default'));
+    const v = String((d && d.version) || '').replace(/^==/, '');
+    if (v) out.push(comp('PyPI', n, v, file, sec === 'default')); else skipped++; // git, path or editable
   }
-  return out.filter(Boolean);
+  return done(out, skipped);
 }
 
 export function goMod(text, file = 'go.mod') {
+  if (String(text).trim() && !/^\s*module\s+\S+/m.test(text)) throw new Error('not a go.mod');
   const out = [];
-  let block = false;
+  let skipped = 0;
+  let block = null;
   for (let line of text.split(/\r?\n/)) {
     line = line.replace(/\/\/.*/, '').trim();
-    if (/^require\s*\($/.test(line)) { block = true; continue; }
-    if (block && line === ')') { block = false; continue; }
+    const open = line.match(/^(require|replace)\s*\($/);
+    if (open) { block = open[1]; continue; }
+    if (block && line === ')') { block = null; continue; }
+    if (block === 'replace' || /^replace\s/.test(line)) { if (line) skipped++; continue; } // a replaced module is not what OSV is asked about
     const m = (block ? line : line.replace(/^require\s+/, '')).match(/^(\S+)\s+(v\S+)$/);
-    if ((block || /^require\s/.test(line)) && m) out.push(comp('Go', m[1], m[2], file));
+    if ((block === 'require' || /^require\s/.test(line)) && m) out.push(comp('Go', m[1], m[2], file));
   }
-  return out.filter(Boolean);
+  return done(out, skipped);
 }
 
 export function cargoLock(text, file = 'Cargo.lock') {
+  if (String(text).trim() && !/^\[\[package\]\]/m.test(text) && !/^version\s*=\s*\d+/m.test(text)) throw new Error('not a Cargo.lock');
   const out = [];
   let name = null;
   for (const line of text.split(/\r?\n/)) {
@@ -113,35 +145,43 @@ export function cargoLock(text, file = 'Cargo.lock') {
     const n = line.match(/^name\s*=\s*"([^"]+)"/); if (n) { name = n[1]; continue; }
     const v = line.match(/^version\s*=\s*"([^"]+)"/); if (v && name) { out.push(comp('crates.io', name, v[1], file)); name = null; }
   }
-  return out.filter(Boolean);
+  return done(out);
 }
 
 export function gemfileLock(text, file = 'Gemfile.lock') {
+  if (String(text).trim() && !/^ {2}specs:/m.test(text)) throw new Error('not a Gemfile.lock');
   const out = [];
+  let skipped = 0;
   let specs = false;
   for (const line of text.split(/\r?\n/)) {
     if (/^ {2}specs:/.test(line)) { specs = true; continue; }
     if (/^\S/.test(line)) specs = false;
-    const m = specs && line.match(/^ {4}([A-Za-z0-9_.-]+) \(([^)\s]+)\)$/);
+    if (!specs || !/^ {4}\S/.test(line)) continue;
+    const m = line.match(/^ {4}([A-Za-z0-9_.-]+) \(([^)\s]+)\)$/);
     if (m) out.push(comp('RubyGems', m[1], m[2].replace(/-(?:x86|x64|x86_64|aarch64|arm|arm64|armv7|universal|java|jruby|mswin|mswin32|mingw|mingw32|darwin|linux|musl|freebsd)(?:[-_.][A-Za-z0-9_.-]*)?$/, ''), file));
+    else skipped++;
   }
-  return out.filter(Boolean);
+  return done(out, skipped);
 }
 
 /** Gradle dependency locking: "group:artifact:version=configurations" per line */
 export function gradleLock(text, file = 'gradle.lockfile') {
   const out = [];
+  let skipped = 0;
   for (const line of text.split(/\r?\n/)) {
-    const m = line.match(/^([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):([A-Za-z0-9_.+-]+)=/);
-    if (m) out.push(comp('Maven', `${m[1]}:${m[2]}`, m[3], file));
+    const t = line.trim();
+    if (!t || t.startsWith('#') || /^empty=/.test(t)) continue;
+    const m = t.match(/^([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):([A-Za-z0-9_.+-]+)=/);
+    if (m) out.push(comp('Maven', `${m[1]}:${m[2]}`, m[3], file)); else skipped++;
   }
-  return out.filter(Boolean);
+  return done(out, skipped);
 }
 
 export function composerLock(text, file = 'composer.lock') {
   const j = JSON.parse(text), out = [];
-  for (const sec of ['packages', 'packages-dev']) for (const p of j[sec] || []) out.push(comp('Packagist', p.name, String(p.version || '').replace(/^v/, ''), file, false));
-  return out.filter(Boolean);
+  if (!j || (!Array.isArray(j.packages) && !Array.isArray(j['packages-dev']))) throw new Error('not a composer.lock');
+  for (const sec of ['packages', 'packages-dev']) for (const p of j[sec] || []) out.push(comp('Packagist', p && p.name, String((p && p.version) || '').replace(/^v/, ''), file, false));
+  return done(out);
 }
 
 export const PARSERS = {
@@ -176,24 +216,13 @@ export function sniff(text) {
 /** true only for the lockfile names in PARSERS itself; a file called "constructor" or "toString" must not reach Object.prototype */
 export const isLockfileName = (name) => Object.hasOwn(PARSERS, name);
 
-// a lockfile that really lists no dependencies (only the project itself)
-function emptyOk(basename, text) {
-  if (!String(text || '').trim()) return true;
-  if (basename === 'package-lock.json' || basename === 'npm-shrinkwrap.json') {
-    try { const j = JSON.parse(text); return !!(j.packages && Object.keys(j.packages).every((k) => k === '')) || !!(j.dependencies && !Object.keys(j.dependencies).length); } catch { return false; }
-  }
-  if (basename === 'go.mod') return !/^\s*require\b/m.test(text);
-  return false;
-}
-
-/** like parseFile, but it says when the file could not be read as its format: { components, error } */
+/** like parseFile, but it says when the file could not be read as its format: { components, error, skipped } */
 export function parseFileChecked(basename, text, path = basename) {
-  if (!isLockfileName(basename)) return { components: [], error: null };
+  if (!isLockfileName(basename)) return { components: [], error: null, skipped: 0 };
   try {
     const components = PARSERS[basename](text, path);
-    if (!components.length && basename !== 'requirements.txt' && !emptyOk(basename, text)) return { components, error: 'no components could be read from a non-empty file' };
-    return { components, error: null };
-  } catch (e) { return { components: [], error: String((e && e.message) || e).slice(0, 120) }; }
+    return { components, error: null, skipped: components.skipped || 0 };
+  } catch (e) { return { components: [], error: String((e && e.message) || e).slice(0, 120), skipped: 0 }; }
 }
 
 export function parseFile(basename, text, path = basename) { return parseFileChecked(basename, text, path).components; }

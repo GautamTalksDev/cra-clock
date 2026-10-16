@@ -146,7 +146,8 @@ export async function epss(cves, fetcher = fetch) {
     const chunk = ids.slice(i, i + 100);
     try {
       const j = await getJson(fetcher, `${EPSS}?cve=${chunk.join(',')}`);
-      for (const d of j.data || []) m.set(d.cve, { epss: Number(d.epss), percentile: Number(d.percentile) });
+      if (!j || !Array.isArray(j.data)) throw new Error('EPSS answer without a data list');
+      for (const d of j.data) m.set(d.cve, { epss: Number(d.epss), percentile: Number(d.percentile) });
     } catch {
       for (const c of chunk) m.failed.add(c); // assess() marks these intel-incomplete instead of "known"
     }

@@ -270,12 +270,17 @@ export async function run({ root = process.env.GITHUB_WORKSPACE || process.cwd()
   // everything the check could not look at, so that the result can say it is incomplete instead of clean
   const coverage = [...files.coverage];
   const parsed = [], unread = [];
+  const skippedEntries = [];
   for (const f of files) {
     const rel = relative(root, f).replace(/\\/g, '/');
     try {
       const r = parseFileChecked(basename(f), readFileSync(f, 'utf8'), rel);
-      if (r.error) unread.push(rel); else for (const c of r.components) parsed.push(c);
+      if (r.error) unread.push(rel); else { for (const c of r.components) parsed.push(c); if (r.skipped) skippedEntries.push([rel, r.skipped]); }
     } catch { unread.push(rel); }
+  }
+  if (skippedEntries.length) {
+    const n = skippedEntries.reduce((a, [, k]) => a + k, 0);
+    coverage.push(`${n} entr${n === 1 ? 'y' : 'ies'} could not be checked (unpinned, git, path, URL or replaced sources; first: ${plain(skippedEntries[0][0], 100)})`);
   }
   if (unread.length) coverage.push(`${unread.length} lockfile${unread.length === 1 ? '' : 's'} could not be read or parsed (first: ${plain(unread[0], 100)})`);
   let comps = dedupe(parsed);
