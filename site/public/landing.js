@@ -1,6 +1,6 @@
 // CRA Clock landing: the station clock, split-flap boards (deadlines + live KEV arrivals) and the in-browser lockfile scanner (same parsers and tiers as the Action).
 // No innerHTML anywhere: every node is built with createElement and textContent (the CSP enforces Trusted Types).
-import { isLockfileName, parseFile, dedupe, sniff } from '/lockfiles.mjs';
+import { isLockfileName, parseFileChecked, dedupe, sniff } from '/lockfiles.mjs';
 import { kevSet, headline } from '/verdict.mjs';
 import { cardVerdict, cardModel, cardText, drawCard, osvAll, CARD_W, CARD_H } from '/sharecard.mjs';
 const $ = (id) => document.getElementById(id);
@@ -135,7 +135,11 @@ async function kevMirror() {
 }
 
 async function scan(kind, text, label) {
-  const comps = dedupe(parseFile(kind, text));
+  // the same rule as the Action: an unreadable file or entries that cannot be checked make the result partial, never clean
+  const parsed = parseFileChecked(kind, text);
+  if (parsed.error) { message(`Could not read this file as ${kind} (${parsed.error}). Nothing here is confirmed clean.`); return; }
+  const skippedEntries = parsed.skipped || 0;
+  const comps = dedupe(parsed.components);
   if (!comps.length) return message(`No pinned components found in ${label}.`);
   message(`Scanning ${comps.length} components from ${label}...`);
   try {
@@ -158,7 +162,7 @@ async function scan(kind, text, label) {
     const ep = new Map(), epFailed = new Set();
     for (let i = 0; i < allCves.length; i += 100) {
       const chunk = allCves.slice(i, i + 100);
-      try { const j = await getJson(`https://api.first.org/data/v1/epss?cve=${chunk.join(',')}`); for (const d of j.data || []) ep.set(d.cve, Number(d.epss)); }
+      try { const j = await getJson(`https://api.first.org/data/v1/epss?cve=${chunk.join(',')}`); if (!j || !Array.isArray(j.data)) throw new Error('no data'); for (const d of j.data) { const v = Number(d && d.epss); if (d && /^CVE-\d{4}-\d{4,}$/.test(d.cve) && Number.isFinite(v) && v >= 0 && v <= 1) ep.set(d.cve, v); } chunk.forEach((c) => { if (!ep.has(c)) epFailed.add(c); }); }
       catch { chunk.forEach((c) => epFailed.add(c)); }
     }
     const all = [];
@@ -177,10 +181,11 @@ async function scan(kind, text, label) {
     if (comps.length > MAX_COMPONENTS) notes.push(`Only the first ${MAX_COMPONENTS} of ${comps.length} components were checked in the browser.`);
     if (hits.length > MAX_ADVISORIES) notes.push(`Only the first ${MAX_ADVISORIES} of ${hits.length} advisories were looked up in the browser.`);
     if (!kset) notes.push('The KEV catalog could not be read here, so exploitation status could not be confirmed.');
+    if (skippedEntries) notes.push(`${skippedEntries} entr${skippedEntries === 1 ? 'y' : 'ies'} could not be checked (unpinned, git, path, URL or replaced sources), so this result is partial.`);
     if (notes.length) notes.push('The Action checks everything.');
     show({ label, comps: comps.length, rows: out, notes, kevKnown: !!kset, share: {
       kevStale: kv.stale, catalogVersion: kv.j && typeof kv.j.catalogVersion === 'string' ? kv.j.catalogVersion : '',
-      truncated: comps.length > MAX_COMPONENTS || hits.length > MAX_ADVISORIES, demo: label === 'demo project',
+      truncated: comps.length > MAX_COMPONENTS || hits.length > MAX_ADVISORIES || skippedEntries > 0, demo: label === 'demo project',
       scannedAt: new Date(), // the card says when the CHECK was made, not when it was drawn
     } });
   } catch {

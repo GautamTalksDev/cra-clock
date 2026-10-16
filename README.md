@@ -29,7 +29,7 @@ Add these steps to a job (the full workflow, with the schedule, permissions and 
 ```
 
 No repository to wire up yet? [Scan a lockfile in your browser](https://craclock.gautamkhosla.com): nothing is installed
-and the lockfile never leaves your browser.
+and the lockfile never leaves your browser (only package names and versions go to OSV.dev, and CVE ids to FIRST).
 
 ---
 
@@ -156,7 +156,7 @@ vulnerabilities. `coverage` is `complete`, or `partial` when a lockfile could no
 | `epss-threshold` | `0.1` | A number from 0 to 1; EPSS at or above this is "likely". `0` is allowed. Anything else is an error |
 | `allow-incomplete-intel` | `false` | `true` lets the job pass when some advisories could not be fully checked, or some lockfiles could not be read (they are still listed, and the badge still says so) |
 | `github-token` | `${{ github.token }}` | The token for issues and the badge branch, usually `${{ github.token }}` |
-| `output-dir` | `cra-clock` | Where files are written |
+| `output-dir` | `cra-clock` | Where files are written, relative to the workspace (not confined to it; set by the workflow author) |
 | `badge` | `false` | `true` or `false`. Write `badge.svg` and `badge.json` to `output-dir` and set the `badge-*` outputs. No extra permission |
 | `badge-branch` | empty | Opt-in. Commit the badge to this branch so a README can show it. Must start with `cra-clock`. Needs `contents: write`. See [README badge](#readme-badge) |
 

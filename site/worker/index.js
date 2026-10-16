@@ -48,8 +48,22 @@ export default {
         // hijacked feed URL counts as a failure instead of being followed.
         const up = await fetch(KEV, { cf: { cacheTtl: FAIL_TTL }, redirect: 'manual' });
         if (up.ok) {
-          const t = await up.text();
-          body = t.length > 32 * 1024 * 1024 ? null : kevBody(JSON.parse(t)); // null for an empty or truncated catalog
+          // read at most 32 MB: a larger or endless answer is a failure, and the stale copy below is served instead
+          const MAX = 32 * 1024 * 1024;
+          if (Number(up.headers.get('content-length') || 0) > MAX) throw new Error('catalog too large');
+          const reader = up.body.getReader(), parts = [];
+          let n = 0;
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            n += value.byteLength;
+            if (n > MAX) { await reader.cancel(); throw new Error('catalog too large'); }
+            parts.push(value);
+          }
+          const buf = new Uint8Array(n);
+          let o = 0;
+          for (const p of parts) { buf.set(p, o); o += p.byteLength; }
+          body = kevBody(JSON.parse(new TextDecoder().decode(buf))); // null for an empty or truncated catalog
           if (!body) console.error('kev: upstream catalog empty or truncated');
         } else console.error('kev: upstream status', up.status);
       } catch (e) { body = null; console.error('kev: upstream fetch failed', String(e?.message || e).slice(0, 200)); }

@@ -24,3 +24,7 @@ Static, strict CSP with Trusted Types (`connect-src` limited to the site, `api.o
 preload, no cookies, no analytics. The lockfile you drop is parsed in the page and never uploaded. The share card is
 drawn on a canvas in the page and saved from it; it makes no request, has no package names unless you tick the box,
 and is offered only for a complete check.
+
+## Issue state (gate 16 Oct 2026)
+
+CRA Clock believes a `cra-clock` issue only when it was opened by `github-actions[bot]` (the workflow token) or by a personal access token's own account. Any other workflow in the same repository that creates issues with the workflow token is trusted the same way, so do not let a workflow copy user text into `cra-clock`-labelled issues. A closed CRA Clock issue means the final report was filed: that component and vulnerability stay quiet until the issue is reopened.
