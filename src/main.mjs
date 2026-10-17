@@ -324,7 +324,7 @@ export async function run({ root = process.env.GITHUB_WORKSPACE || process.cwd()
       issues = await syncIssues(token, process.env.GITHUB_REPOSITORY, findings, { product, runUrl }, fetcher);
     } catch (e) {
       // a 403 is the read-only fork token only on a pull request; anywhere else (a missing issues: write, a rate limit) it fails the run
-      if (e.status === 403 && /^pull_request/.test(process.env.GITHUB_EVENT_NAME || '')) {
+      if (e.status === 403 && /^pull_request(_review(_comment)?)?$/.test(process.env.GITHUB_EVENT_NAME || '')) {
         notes.push(FORK_NOTE);
         log(annotation('warning', FORK_NOTE, 1000));
       } else {

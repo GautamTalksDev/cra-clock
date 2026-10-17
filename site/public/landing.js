@@ -79,7 +79,7 @@ async function kevBoard() {
   const board = $('kevBoard'), msg = $('kevMsg');
   let j;
   try { const r = await fetch('/kev.json', { redirect: 'error' }); if (!r.ok) throw 0; j = await r.json(); } catch { msg.textContent = 'The catalog could not be reached just now. The Action reads it directly from CISA.'; return; }
-  const rows = Array.isArray(j.latest) ? j.latest.filter((x) => /^CVE-\d{4}-\d+$/.test(x.cve)) : [];
+  const rows = Array.isArray(j.latest) ? j.latest.filter((x) => /^CVE-\d{4}-\d{4,}$/.test(x.cve)) : [];
   if (!rows.length) { msg.textContent = 'No recent entries to show right now.'; return; }
   msg.remove();
   const built = rows.map((x) => {
@@ -156,7 +156,9 @@ async function scan(kind, text, label) {
     const kv = await kevMirror();
     const kset = kevSet(kv.j);
     const rows = details.map((d, i) => {
-      const cves = [d.id, ...(d.aliases || [])].filter((x) => /^CVE-\d{4}-\d+$/.test(x));
+      // the same rule as the Action: an answer for some other advisory is a failed lookup
+      if (!d || (d.id !== shown[i].id && !(Array.isArray(d.aliases) && d.aliases.includes(shown[i].id)))) d = { id: shown[i].id, failed: true };
+      const cves = [d.id, ...(d.aliases || [])].filter((x) => /^CVE-\d{4}-\d{4,}$/.test(x));
       const fixed = []; for (const a of d.affected || []) for (const r of a.ranges || []) for (const e of r.events || []) if (e.fixed) fixed.push(e.fixed);
       return { c: shown[i].c, id: d.id, cve: cves[0] || d.id, cves, summary: d.summary || '', fixed: [...new Set(fixed)], failed: !!d.failed };
     });

@@ -89,7 +89,7 @@ update it:
 ```
 
 **Pull requests from forks.** GitHub gives fork pull requests a read-only token, so issues cannot be opened. If issue
-creation returns 403, CRA Clock falls back to the job summary with a note instead of failing. Set `open-issues: false`
+creation returns 403 on a `pull_request` event, CRA Clock falls back to the job summary with a note instead of failing; on any other event a 403 fails the run. Set `open-issues: false`
 for `pull_request` events (as above) and let the push and schedule runs open the issues.
 
 ## What it does
