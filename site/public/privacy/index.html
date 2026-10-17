@@ -34,7 +34,7 @@
     <h2>Hosting</h2>
     <p>The site is served by Cloudflare, which processes standard request data (such as IP addresses) to deliver and protect it. The site's own code adds no logging or tracking.</p>
     <h2>The GitHub Action</h2>
-    <p>The Action runs in your own CI. It sends package URLs to OSV.dev, CVE ids to FIRST EPSS, and downloads the CISA KEV catalog. Your source code and lockfile contents are not sent anywhere, and nothing is sent to us.</p>
+    <p>The Action runs in your own CI. It sends package URLs to OSV.dev, CVE ids to FIRST EPSS, and downloads the CISA KEV catalog. Your source code and the lockfiles themselves are not uploaded; only package URLs and CVE ids are sent, and nothing is sent to us.</p>
     <p>The README badge is opt-in. With <code>badge-branch</code> set, the Action commits <code>badge.svg</code> and <code>badge.json</code> (counts and a date, no package names) to that branch of your own repository. A README then loads the image from GitHub; nothing goes to us. If you use shields.io to style it, shields.io fetches <code>badge.json</code> and so learns your repository name and the badge text.</p>
     <h2>Contact</h2>
     <p><a href="mailto:security@gautamkhosla.com">security@gautamkhosla.com</a></p>

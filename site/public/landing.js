@@ -164,7 +164,7 @@ async function scan(kind, text, label) {
     const ep = new Map(), epFailed = new Set();
     for (let i = 0; i < allCves.length; i += 100) {
       const chunk = allCves.slice(i, i + 100);
-      try { const j = await getJson(`https://api.first.org/data/v1/epss?cve=${chunk.join(',')}`); if (!j || !Array.isArray(j.data)) throw new Error('no data'); for (const d of j.data) { const raw = d && d.epss; const v = (typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '')) ? Number(raw) : NaN; if (d && /^CVE-\d{4}-\d{4,}$/.test(d.cve) && Number.isFinite(v) && v >= 0 && v <= 1) ep.set(d.cve, v); } chunk.forEach((c) => { if (!ep.has(c)) epFailed.add(c); }); }
+      try { const j = await getJson(`https://api.first.org/data/v1/epss?cve=${chunk.join(',')}`); if (!j || !Array.isArray(j.data)) throw new Error('no data'); for (const d of j.data) { const raw = d && d.epss; const v = (typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '')) ? Number(raw) : NaN; if (d && /^CVE-\d{4}-\d{4,}$/.test(d.cve) && Number.isFinite(v) && v >= 0 && v <= 1) ep.set(d.cve, v); else if (d && chunk.includes(d.cve)) epFailed.add(d.cve); } }
       catch { chunk.forEach((c) => epFailed.add(c)); }
     }
     const all = [];

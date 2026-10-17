@@ -121,7 +121,7 @@ flowchart LR
   deadlines and the caveat) in a code block, ready to paste into a chat or an incident channel.
 - **Never silently clean**: if OSV advisory details or EPSS scores cannot be fetched, the advisory is marked
   `intel-incomplete`, listed in the job summary for manual review, and the job fails unless `allow-incomplete-intel: true`.
-  A CVE that FIRST has not scored yet (new or rejected CVEs) counts the same way: it is listed for review, never read as a low score.
+  A malformed EPSS answer counts the same way. A CVE that FIRST has simply not scored yet (new or rejected CVEs) has no EPSS signal: it is never "likely", and CISA KEV still decides "exploited".
   If the CISA KEV catalog cannot be read, or comes back empty, the report says "Could not confirm exploitation status"
   (never "no actively exploited vulnerabilities") and the job exits 2.
 - **Symlinks are never followed**: symlinked files and directories in the repo are skipped. Dependency and build folders

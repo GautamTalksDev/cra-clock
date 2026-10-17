@@ -76,7 +76,7 @@ export function clock(awareAt, now = Date.now()) {
 }
 
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
-const EARLIEST = Date.parse('2024-01-01T00:00:00Z'); // the CRA was published in November 2024: no clock can start before this
+const EARLIEST = Date.parse('2024-01-01T00:00:00Z'); // a loose floor (the CRA was published in November 2024): no clock can start before 2024
 const SKEW_MS = 5 * 60_000; // runners' clocks differ by seconds; a few minutes ahead is tolerated, more is not
 
 /** a stored awareness time normalized to ISO, or null if it is not an ISO UTC timestamp, is in the future or is implausibly old */

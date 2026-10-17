@@ -141,6 +141,7 @@ export async function kev(fetcher = fetch, { delayMs } = {}) {
 export async function epss(cves, fetcher = fetch) {
   const m = new Map();
   m.failed = new Set();
+  m.unscored = new Set();
   const ids = [...new Set(cves)];
   for (let i = 0; i < ids.length; i += 100) {
     const chunk = ids.slice(i, i + 100);
@@ -153,8 +154,12 @@ export async function epss(cves, fetcher = fetch) {
         const p = Number(d && d.percentile);
         // a malformed score is a failed lookup, never a low one
         if (d && /^CVE-\d{4}-\d{4,}$/.test(d.cve) && Number.isFinite(e) && e >= 0 && e <= 1) m.set(d.cve, { epss: e, percentile: Number.isFinite(p) ? p : null });
+        else if (d && typeof d.cve === 'string' && chunk.includes(d.cve)) m.failed.add(d.cve);
       }
-      for (const c of chunk) if (!m.has(c)) m.failed.add(c);
+      // A CVE missing from a complete answer has no EPSS score published yet (new or rejected CVEs): that is not a failed
+      // lookup, re-running would not change it, and CISA KEV still decides "exploited" on its own.
+      m.unscored = m.unscored || new Set();
+      for (const c of chunk) if (!m.has(c) && !m.failed.has(c)) m.unscored.add(c);
     } catch {
       for (const c of chunk) m.failed.add(c); // assess() marks these intel-incomplete instead of "known"
     }

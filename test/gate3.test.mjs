@@ -90,3 +90,13 @@ test('gate 16 Oct round 5: a renamed JSON lockfile over 200 KB is still recognis
   const { sniff } = await import('../src/lockfiles.mjs');
   assert.equal(sniff(JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/a': { version: '1.0.0', big: 'x'.repeat(300000) } } })), 'package-lock.json');
 });
+
+test('gate 16 Oct round 7: an unscored CVE is not a failed EPSS lookup; a malformed row is', async () => {
+  const { epss } = await import('../src/intel.mjs');
+  const fetcher = async () => Response.json({ data: [{ cve: 'CVE-2024-0002', epss: 'abc' }, { cve: 'CVE-2024-0003', epss: '0.5', percentile: '0.9' }] });
+  const m = await epss(['CVE-2024-0001', 'CVE-2024-0002', 'CVE-2024-0003'], fetcher);
+  assert.equal(m.failed.has('CVE-2024-0001'), false);
+  assert.equal(m.unscored.has('CVE-2024-0001'), true);
+  assert.equal(m.failed.has('CVE-2024-0002'), true);
+  assert.equal(m.get('CVE-2024-0003').epss, 0.5);
+});
