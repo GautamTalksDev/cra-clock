@@ -230,7 +230,7 @@ test('the issue has a five-line clock snippet to share, inside a code fence', ()
   };
   const body = issueBody(f, { awareAt: '2026-10-12T08:00:00.000Z', product: 'Acme Router', now: NOW });
   const block = body.split('Share with your team: the clock in five lines</summary>')[1].split('</details>')[0];
-  assert.match(block, /```text\nCRA Clock: actively exploited CVE-2021-44228 in log4j-core 2.14.1 \(Acme Router\)\.\nDetected by CRA Clock: 2026-10-12T08:00:00.000Z\nEarly warning to ENISA: due 2026-10-13T08:00:00.000Z\nVulnerability notification: due 2026-10-15T08:00:00.000Z\nCounted from CRA Clock's detection\. If anyone knew earlier, the deadlines are earlier\. Not legal advice\.\n```/);
+  assert.match(block, /```text\nCRA Clock: actively exploited CVE-2021-44228 in log4j-core 2.14.1 \(Acme Router\)\.\nDetected by CRA Clock: 2026-10-12T08:00:00.000Z\nEarly warning \(CSIRT coordinator and ENISA\): due 2026-10-13T08:00:00.000Z\nVulnerability notification: due 2026-10-15T08:00:00.000Z\nCounted from CRA Clock's detection\. If anyone knew earlier, the deadlines are earlier\. Not legal advice\.\n```/);
   assert.ok(!/[\u2013\u2014]/.test(block));
 });
 

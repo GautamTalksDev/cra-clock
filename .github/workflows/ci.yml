@@ -22,12 +22,26 @@ jobs:
         run: |
           if grep -rnP "[\x{2013}\x{2014}]" site/public README.md SECURITY.md docs; then exit 1; fi
   dogfood:
-    # The Action scans its own repository (no lockfiles of its own: it has no dependencies), so this checks a clean end to end run.
+    # The Action scans its own repository plus one small lockfile written here (it has no dependencies of its own), and the
+    # outputs are asserted, so a broken pipeline cannot pass.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: { contents: read }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - name: A lockfile to scan
+        run: |
+          mkdir -p dogfood
+          printf '%s' '{"lockfileVersion":3,"packages":{"":{},"node_modules/lodash":{"version":"4.17.21","resolved":"https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz"}}}' > dogfood/package-lock.json
       - uses: ./
+        id: clock
         with: { open-issues: 'false', fail-on: never, product-name: CRA Clock }
+      - name: The run really checked something
+        env:
+          COMPONENTS: ${{ steps.clock.outputs.components }}
+          KEV: ${{ steps.clock.outputs.kev-status }}
+          COVERAGE: ${{ steps.clock.outputs.coverage }}
+        run: |
+          echo "components=$COMPONENTS kev=$KEV coverage=$COVERAGE"
+          [ "$COMPONENTS" -ge 1 ] && [ "$KEV" = ok ] && [ "$COVERAGE" = complete ]

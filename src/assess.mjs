@@ -65,7 +65,7 @@ export function assess(components, osvMap, details, kevMap, epssMap, { epssThres
 export function clock(awareAt, now = Date.now()) {
   const t = Date.parse(awareAt);
   const stages = [
-    { key: 'early_warning', label: 'Early warning to ENISA', due: t + 24 * HOUR },
+    { key: 'early_warning', label: 'Early warning (CSIRT coordinator and ENISA)', due: t + 24 * HOUR },
     { key: 'notification', label: 'Vulnerability notification', due: t + 72 * HOUR },
   ];
   return {

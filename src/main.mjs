@@ -128,7 +128,9 @@ export async function syncIssues(token, repo, findings, opts, fetcher = fetch) {
     if (!isBot(i) && !(self && i.user && i.user.login === self)) continue;
     const s = readState(i.body); if (!s) continue;
     // a stored time that is not ISO UTC or lies in the future is not believed; GitHub's own created_at is the fallback
-    const aware = validAware(s.aware, now) || validAware(i.created_at, now);
+    // the detection time can never be later than the issue itself: an edited body cannot push the deadlines later
+    const stored = validAware(s.aware, now), created = validAware(i.created_at, now);
+    const aware = stored && created ? (Date.parse(stored) <= Date.parse(created) ? stored : created) : (stored || created);
     if (!aware) continue;
     if (!byFp.has(s.fp)) byFp.set(s.fp, []);
     byFp.get(s.fp).push({ issue: i, aware });

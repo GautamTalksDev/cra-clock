@@ -57,7 +57,7 @@ export function issueBody(f, { awareAt, product, runUrl, now = Date.now() }) {
     `| Component | ${codeSpan(f.component.name, 120)} ${md(f.component.version, 60)} |`,
     `| Vulnerability | ${md(cve, 40)} (${md(f.vuln.id, 60)}) |`,
     `| Evidence of exploitation | CISA Known Exploited Vulnerabilities, added ${kevDate || 'date n/a'}${k.ransomware ? ', **known ransomware use**' : ''} |`,
-    `| EPSS | ${epssNum ? (epssNum.epss * 100).toFixed(1) + '% (percentile ' + (epssNum.percentile * 100).toFixed(0) + ')' : 'n/a'} |`,
+    `| EPSS | ${epssNum ? (epssNum.epss * 100).toFixed(1) + '% (percentile ' + (Number.isFinite(epssNum.percentile) ? (epssNum.percentile * 100).toFixed(0) : 'n/a') + ')' : 'n/a'} |`,
     `| Fixed in | ${fixed.length ? fixed.map((x) => md(x, 64)).join(', ') : 'no fixed version published yet'} |`,
     `| Found in | ${shown.map((x) => codeSpan(x, 120)).join(', ') || 'n/a'}${files.length > shown.length ? `, and ${files.length - shown.length} more` : ''} |`,
     ``,

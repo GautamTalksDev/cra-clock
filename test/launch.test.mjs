@@ -211,3 +211,14 @@ test('sniff: renamed lockfiles are recognised by content', () => {
   assert.equal(L.sniff('{"name":"x","dependencies":{"a":"^1"}}'), null, 'package.json is not a lockfile');
   assert.equal(L.sniff('hello world'), null);
 });
+
+test('gate 16 Oct round 6: an edited issue body cannot move the clock later than the issue was created', async () => {
+  const { readState, issueBody } = await import('../src/outputs.mjs');
+  const bot = { login: 'github-actions[bot]', type: 'Bot' };
+  const created = '2026-10-01T00:00:00.000Z';
+  const existing = [{ number: 7, state: 'open', user: bot, created_at: created, body: issueBody(exploitedFinding({ fingerprint: 'fp' }), { awareAt: '2026-10-05T00:00:00.000Z', product: 'p' }) }];
+  const writes = [];
+  const f = fake({ gh: (method, path, body) => { if (method === 'GET') return Response.json(existing); writes.push(body); return Response.json({ number: 7 }); } });
+  await syncIssues('t', 'o/r', [exploitedFinding({ fingerprint: 'fp' })], { product: 'p', now: Date.parse('2026-10-10T00:00:00Z') }, f.fetcher);
+  assert.equal(readState(writes[0].body).aware, created);
+});

@@ -105,7 +105,7 @@ export function cardText(m) {
   if (m.warning) lines.push(m.warning);
   for (const x of m.names.slice(0, 10)) lines.push(x);
   if (m.names.length > 10) lines.push(`and ${m.names.length - 10} more`);
-  lines.push(m.demo ? `This is CRA Clock's built-in demo project. Try it on your own lockfile, in your browser: https://${SITE}` : `Checked in the browser with CRA Clock. The lockfile was not uploaded to CRA Clock; package names and versions went to OSV.dev for the lookup. https://${SITE}`);
+  lines.push(m.demo ? `This is CRA Clock's built-in demo project. Try it on your own lockfile, in your browser: https://${SITE}` : `Checked in the browser with CRA Clock. The lockfile was not uploaded to CRA Clock; package names and versions went to OSV.dev and CVE ids to FIRST for the lookup. https://${SITE}`);
   return lines.join('\n');
 }
 

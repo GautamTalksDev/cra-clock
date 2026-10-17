@@ -300,13 +300,13 @@ function nextSteps({ ex, li, rv, kevKnown }) {
     steps.push(el('ol', {},
       el('li', { textContent: 'Confirm the exploited component is in a product you make available on the EU market.' }),
       el('li', { textContent: 'Upgrade to a fixed version where one exists, and plan the 24 hour early warning from the moment you became aware.' }),
-      el('li', { textContent: 'Add the Action so every push and every six hours is checked, with an issue, deadlines and pre-filled drafts when this happens for real.' })));
+      el('li', { textContent: 'Add the Action (the install example runs on every push and every six hours), with an issue, deadlines and pre-filled drafts when this happens for real.' })));
     steps.push(el('div', { className: 'r-cta' },
       el('p', {}, el('b', { textContent: 'This is what CRA Clock watches for, around the clock.' }), el('span', { textContent: ' Free and open source. Ninety seconds to install.' })),
       el('div', { className: 'ctas' }, el('a', { className: 'btn-x pri', href: '#install', textContent: 'Add the Action' }), link(ACTION_URL, 'View on GitHub', 'btn-x'))));
   } else {
     steps.push(el('h3', { textContent: 'What this means' }));
-    steps.push(el('p', { textContent: (li ? `${li} advisor${li === 1 ? 'y has' : 'ies have'} a high chance of exploitation soon. Upgrading those first is a good use of today. ` : '') + (rv ? `${rv} could not be fully checked here; review them by hand. ` : '') + (kevKnown ? 'The KEV catalog changes daily, so a clean result today can change tomorrow. The Action re-checks every six hours and starts the clock the moment it does.' : 'Nothing here is confirmed clean. Try again in a minute, or add the Action: it reads the CISA catalog directly, and fails the job rather than report clean when it cannot.') }));
+    steps.push(el('p', { textContent: (li ? `${li} advisor${li === 1 ? 'y has' : 'ies have'} a high chance of exploitation soon. Upgrading those first is a good use of today. ` : '') + (rv ? `${rv} could not be fully checked here; review them by hand. ` : '') + (kevKnown ? 'The KEV catalog changes daily, so a clean result today can change tomorrow. Run the Action on a schedule (the install example checks every six hours) and it starts the clock the moment it sees the listing.' : 'Nothing here is confirmed clean. Try again in a minute, or add the Action: it reads the CISA catalog directly, and fails the job rather than report clean when it cannot.') }));
     steps.push(el('div', { className: 'ctas' }, el('a', { className: 'btn-x pri', href: '#install', textContent: 'Add the Action' }), link(ACTION_URL, 'View on GitHub', 'btn-x')));
   }
   return steps;
