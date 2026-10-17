@@ -148,11 +148,9 @@ export async function epss(cves, fetcher = fetch) {
     try {
       const j = await getJson(fetcher, `${EPSS}?cve=${chunk.join(',')}&limit=${chunk.length}`);
       if (!j || !Array.isArray(j.data)) throw new Error('EPSS answer without a data list');
-      // An answer that looks cut short is a failed lookup, never "unscored": empty, fewer rows than its own total, or
-      // missing more than half of what was asked.
-      const asked = new Set(chunk);
-      const present = j.data.filter((d) => d && asked.has(d.cve)).length;
-      if (!j.data.length || (Number.isFinite(Number(j.total)) && Number(j.total) > j.data.length) || present * 2 < chunk.length) throw new Error('EPSS answer looks incomplete');
+      // Only a complete answer can say "no score": FIRST's own status "OK" and a total equal to the rows it returned.
+      // Anything else (no status, no total, fewer rows than the total) is a failed lookup for the CVEs it left out.
+      const complete = j.status === 'OK' && j.total !== undefined && j.total !== null && Number.isFinite(Number(j.total)) && Number(j.total) === j.data.length;
       for (const d of j.data) {
         const raw = d && d.epss;
         const e = (typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '')) ? Number(raw) : NaN;
@@ -163,7 +161,7 @@ export async function epss(cves, fetcher = fetch) {
       }
       // A CVE missing from a complete answer has no EPSS score published yet (new or rejected CVEs): that is not a failed
       // lookup, re-running would not change it, and CISA KEV still decides "exploited" on its own.
-      for (const c of chunk) if (!m.has(c) && !m.failed.has(c)) m.unscored.add(c);
+      for (const c of chunk) if (!m.has(c) && !m.failed.has(c)) (complete ? m.unscored : m.failed).add(c);
     } catch {
       for (const c of chunk) m.failed.add(c); // assess() marks these intel-incomplete instead of "known"
     }

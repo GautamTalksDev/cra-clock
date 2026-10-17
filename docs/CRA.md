@@ -20,8 +20,8 @@ CRA Clock handles (1) for third-party components using CISA KEV as the evidence 
 
 | Deadline | Report | Contents (early warning and notification as CRA Clock drafts them) |
 |---|---|---|
-| 24 h after awareness | Early warning | Exploited yes or no; product; Member States where it is available |
-| 72 h | Notification | General information; initial severity assessment; corrective or mitigating measures; measures users can take; sensitivity of the information |
+| 24 h after awareness | Early warning | The product and the Member States where it is made available (Art. 14(2)(a)) |
+| 72 h | Notification | General information about the product; general nature of the exploit and the vulnerability; corrective or mitigating measures taken and those users can take; how sensitive the information is (Art. 14(2)(b)) |
 | 14 days after a corrective measure is available | Final report | Description and severity; malicious actor information if known; details of the security update |
 
 Under Articles 14 and 16, reports go through the **single reporting platform** managed by ENISA, which routes them to the

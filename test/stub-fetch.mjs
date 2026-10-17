@@ -19,6 +19,6 @@ globalThis.fetch = async (url, init = {}) => {
     if (scenario === 'kev-empty') return Response.json({});
     return Response.json({ catalogVersion: '2026.10.06', vulnerabilities: filler });
   }
-  if (url.includes('api.first.org')) return Response.json({ data: [{ cve: 'CVE-2021-23337', epss: '0.02', percentile: '0.8' }] });
+  if (url.includes('api.first.org')) return Response.json({ status: 'OK', total: 1, data: [{ cve: 'CVE-2021-23337', epss: '0.02', percentile: '0.8' }] });
   throw new Error('unexpected ' + url);
 };

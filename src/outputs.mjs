@@ -86,8 +86,8 @@ export function issueBody(f, { awareAt, product, runUrl, now = Date.now() }) {
     ``,
     ...fenced([
       `General information: ${plain(f.vuln.summary || k.name, 300)}`,
-      `Initial severity assessment: ${sev || '[fill in]'}; EPSS ${epssNum ? epssNum.epss : 'n/a'}`,
-      `Corrective or mitigating measures: ${fixed.length ? 'upgrade ' + plain(f.component.name, 120) + ' to ' + fixed.map((x) => plain(x, 64)).join(' or ') : '[fill in]'}${k.action ? '. CISA: ' + plain(k.action, 200) : ''}`,
+      `General nature of the exploit and the vulnerability: [fill in] (for your own triage: severity ${sev || 'n/a'}, EPSS ${epssNum ? epssNum.epss : 'n/a'})`,
+      `Corrective or mitigating measures taken: ${fixed.length ? 'upgrade ' + plain(f.component.name, 120) + ' to ' + fixed.map((x) => plain(x, 64)).join(' or ') : '[fill in]'}${k.action ? '. CISA: ' + plain(k.action, 200) : ''}`,
       `Measures users can take: [fill in]`,
       `Sensitivity of the information: [fill in]`,
     ]),

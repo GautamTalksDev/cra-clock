@@ -35,7 +35,7 @@ function net({ kevVersion = '2026.10.06', vuln = null, osvVulns = null } = {}) {
     }
     if (url.includes('/vulns/')) return Response.json(vuln ? vuln(decodeURIComponent(url.split('/vulns/')[1])) : { id: LOG4J, aliases: ['CVE-2021-44228'], summary: 'Log4Shell' });
     if (url.includes('known_exploited')) return Response.json(kevJson([{ cveID: 'CVE-2021-44228', dateAdded: '2021-12-10' }], { catalogVersion: kevVersion }));
-    if (url.includes('api.first.org')) return Response.json({ data: [{ cve: 'CVE-2021-44228', epss: '0.97', percentile: '0.999' }] });
+    if (url.includes('api.first.org')) return Response.json({ status: 'OK', total: 1, data: [{ cve: 'CVE-2021-44228', epss: '0.97', percentile: '0.999' }] });
     throw new Error('unexpected ' + url);
   };
   return { fetcher, calls };

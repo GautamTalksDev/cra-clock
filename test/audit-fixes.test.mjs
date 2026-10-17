@@ -60,9 +60,9 @@ test('C-M1 PoC: hostile severity, fixed version and KEV date cannot leave the dr
   assert.deepEqual(blocks.map((b) => b.info), ['text', 'text', 'text']);
   assert.deepEqual(outside.filter((l) => /^#{1,6} /.test(l)).length, 3, 'only the template headings are headings');
   assert.ok(!outside.some((l) => /ZZINJECT/.test(l)), 'nothing from the advisory reaches Markdown');
-  assert.match(blocks[1].lines.join('\n'), /Initial severity assessment: \[fill in\]/);
+  assert.match(blocks[1].lines.join('\n'), /General nature of the exploit and the vulnerability: \[fill in\]/);
   assert.match(blocks[0].lines.join('\n'), /Evidence: listed in CISA KEV \(date n\/a\)/);
-  assert.match(blocks[1].lines.join('\n'), /Corrective or mitigating measures: \[fill in\]/);
+  assert.match(blocks[1].lines.join('\n'), /Corrective or mitigating measures taken: \[fill in\]/);
 });
 
 test('C-M1: every untrusted field, hostile at once, stays inside the fences or is neutralized outside them', () => {
@@ -234,7 +234,7 @@ function world({ order = [LOG4J], kevResponse, gh } = {}) {
       return Response.json(id === LODASH ? { id, aliases: ['CVE-2021-23337'], summary: 'lodash' } : { id, aliases: id === order[0] ? ['CVE-2021-44228', 'CVE-2021-45046'] : ['CVE-2021-45046', 'CVE-2021-44228'], summary: 'Log4Shell', affected: [{ ranges: [{ events: [{ fixed: '2.15.0' }] }] }] });
     }
     if (url.includes('known_exploited')) return kevResponse ? kevResponse() : Response.json(kevJson([{ cveID: 'CVE-2021-44228', dateAdded: '2021-12-10', knownRansomwareCampaignUse: 'Known' }]));
-    if (url.includes('api.first.org')) return Response.json({ data: [{ cve: 'CVE-2021-44228', epss: '0.97', percentile: '0.999' }, { cve: 'CVE-2021-23337', epss: '0.02', percentile: '0.8' }] });
+    if (url.includes('api.first.org')) return Response.json({ status: 'OK', total: 2, data: [{ cve: 'CVE-2021-44228', epss: '0.97', percentile: '0.999' }, { cve: 'CVE-2021-23337', epss: '0.02', percentile: '0.8' }] });
     throw new Error('unexpected ' + url);
   };
   return { fetcher, calls };

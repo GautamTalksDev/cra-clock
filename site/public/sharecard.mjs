@@ -201,7 +201,7 @@ export function drawCard(ctx, m) {
   }
   if (shown < m.names.length) { ctx.fillStyle = dim; ctx.fillText(`and ${m.names.length - shown} more`, x, y + 14, w); }
   ctx.fillStyle = dim; ctx.font = `500 17px ${FONT}`;
-  ctx.fillText(m.demo ? "CRA Clock's built-in demo project. Not legal advice." : 'Not uploaded to CRA Clock; looked up at OSV.dev. Not legal advice.', 72, CARD_H - 62);
+  ctx.fillText(m.demo ? "CRA Clock's built-in demo project. Not legal advice." : 'Not uploaded to CRA Clock; looked up at OSV.dev and FIRST. Not legal advice.', 72, CARD_H - 62);
   ctx.textAlign = 'right'; ctx.fillStyle = ink; ctx.font = `700 18px ${FONT}`;
   ctx.fillText(SITE, CARD_W - 72, CARD_H - 62);
   ctx.textAlign = 'left';

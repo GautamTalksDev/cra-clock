@@ -61,7 +61,7 @@ function fakeIntel({ kevCves = ['CVE-2021-44228'] } = {}) {
     if (url.includes('/vulns/GHSA-jfh8')) return Response.json({ id: 'GHSA-jfh8-c2jp-5v3q', aliases: ['CVE-2021-44228'], summary: 'Log4Shell', affected: [{ ranges: [{ events: [{ introduced: '2.0' }, { fixed: '2.15.0' }] }] }], references: [{ url: 'https://logging.apache.org/log4j/2.x/security.html' }] });
     if (url.includes('/vulns/GHSA-35jh')) return Response.json({ id: 'GHSA-35jh-r3h4-6jhm', aliases: ['CVE-2021-23337'], summary: 'Command injection in lodash' });
     if (url.includes('known_exploited')) return Response.json(kevJson(kevCves.map((c) => ({ cveID: c, dateAdded: '2021-12-10', knownRansomwareCampaignUse: 'Known', vulnerabilityName: 'Log4j RCE', requiredAction: 'Apply updates' }))));
-    if (url.includes('api.first.org')) return Response.json({ data: [{ cve: 'CVE-2021-44228', epss: '0.97', percentile: '0.999' }, { cve: 'CVE-2021-23337', epss: '0.02', percentile: '0.8' }] });
+    if (url.includes('api.first.org')) return Response.json({ status: 'OK', total: 2, data: [{ cve: 'CVE-2021-44228', epss: '0.97', percentile: '0.999' }, { cve: 'CVE-2021-23337', epss: '0.02', percentile: '0.8' }] });
     throw new Error('unexpected ' + url);
   };
   return { fetcher, calls };
