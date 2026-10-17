@@ -183,6 +183,7 @@ async function scan(kind, text, label) {
     if (comps.length > MAX_COMPONENTS) notes.push(`Only the first ${MAX_COMPONENTS} of ${comps.length} components were checked in the browser.`);
     if (hits.length > MAX_ADVISORIES) notes.push(`Only the first ${MAX_ADVISORIES} of ${hits.length} advisories were looked up in the browser.`);
     if (!kset) notes.push('The KEV catalog could not be read here, so exploitation status could not be confirmed.');
+    if (kset && kv.stale) notes.push('This is the last good copy of the KEV catalog (CISA could not be reached), so exploitation status is not confirmed as of today.');
     if (skippedEntries) notes.push(`${skippedEntries} entr${skippedEntries === 1 ? 'y' : 'ies'} could not be checked (unpinned, git, path, URL or replaced sources), so this result is partial.`);
     if (notes.length) notes.push('The Action checks everything.');
     show({ label, comps: comps.length, rows: out, notes, kevKnown: !!kset, share: {
