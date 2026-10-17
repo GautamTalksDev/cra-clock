@@ -115,12 +115,16 @@ export async function syncIssues(token, repo, findings, opts, fetcher = fetch) {
   if (!ex.length) return [];
   const now = opts.now ?? Date.now();
   const existing = [];
-  for (let page = 1; ; page++) {
-    if (page > 100) throw new Error('more than 10000 cra-clock issues; refusing to guess which clocks exist');
-    const batch = await gh(fetcher, token, 'GET', `/repos/${repo}/issues?labels=cra-clock&state=all&per_page=100&page=${page}`);
-    if (!Array.isArray(batch)) throw new Error('GitHub issues answer was not a list');
-    existing.push(...batch.filter((i) => !i.pull_request));
-    if (batch.length < 100) break;
+  const seenNumbers = new Set();
+  // By label, and by the workflow bot as author: removing the label from a clock issue never makes it look new.
+  for (const q of ['labels=cra-clock', 'creator=github-actions%5Bbot%5D']) {
+    for (let page = 1; ; page++) {
+      if (page > 100) throw new Error('more than 10000 cra-clock issues; refusing to guess which clocks exist');
+      const batch = await gh(fetcher, token, 'GET', `/repos/${repo}/issues?${q}&state=all&per_page=100&page=${page}`);
+      if (!Array.isArray(batch)) throw new Error('GitHub issues answer was not a list');
+      for (const i of batch) if (!i.pull_request && !seenNumbers.has(i.number)) { seenNumbers.add(i.number); existing.push(i); }
+      if (batch.length < 100) break;
+    }
   }
   const self = existing.some((i) => !isBot(i)) ? await tokenLogin(fetcher, token) : null;
   if (!self && !existing.some(isBot) && existing.some((i) => i.user && i.user.type === 'Bot')) {
@@ -152,7 +156,7 @@ export async function syncIssues(token, repo, findings, opts, fetcher = fetch) {
     const title = issueTitle(f);
     const body = issueBody(f, { awareAt, product: opts.product, runUrl: opts.runUrl, now });
     if (prev && prev.issue.state === 'closed') { out.push({ number: prev.issue.number, closed: true }); continue; } // resolved by the team
-    if (prev) { await gh(fetcher, token, 'PATCH', `/repos/${repo}/issues/${prev.issue.number}`, { title, body }); out.push({ number: prev.issue.number, updated: true, awareAt }); }
+    if (prev) { await gh(fetcher, token, 'PATCH', `/repos/${repo}/issues/${prev.issue.number}`, { title, body, labels: ['cra-clock', 'security'] }); out.push({ number: prev.issue.number, updated: true, awareAt }); }
     else { const i = await gh(fetcher, token, 'POST', `/repos/${repo}/issues`, { title, body, labels: ['cra-clock', 'security'] }); out.push({ number: i.number, created: true, awareAt }); }
   }
   return out;
@@ -362,6 +366,7 @@ export async function run({ root = process.env.GITHUB_WORKSPACE || process.cwd()
   const reasons = [];
   if (kevUnknown) reasons.push(KEV_NOTE);
   if (syncError) reasons.push(syncError);
+  if (stale && !opts.allowIncompleteIntel) reasons.push(`The CISA KEV catalog is more than ${KEV_MAX_AGE_DAYS} days old, so exploitation status could not be confirmed. Set allow-incomplete-intel: true to not fail on this.`);
   if (opts.failOn !== 'never' && exploited.length) reasons.push('Actively exploited vulnerability in a shipped component. See the CRA Clock issue or job summary.');
   if (opts.failOn === 'likely' && findings.some((f) => f.tier === 'likely')) reasons.push('Vulnerability above the EPSS threshold in a shipped component.');
   if (incomplete.length && !kevUnknown && !opts.allowIncompleteIntel) reasons.push(`Vulnerability intelligence incomplete for ${incomplete.length} advisor${incomplete.length === 1 ? 'y' : 'ies'}: manual review needed (see the job summary). Set allow-incomplete-intel: true to not fail on this.`);

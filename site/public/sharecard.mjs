@@ -62,8 +62,14 @@ export async function osvAll(post, purls, maxPages = OSV_MAX_PAGES) {
     const { results } = osvAnswer(await post(pending.map((p) => ({ package: { purl: p.purl }, ...(p.token ? { page_token: p.token } : {}) }))), pending.length);
     const next = [];
     results.forEach((r, k) => {
-      for (const v of Array.isArray(r.vulns) ? r.vulns : []) if (v && typeof v.id === 'string' && !ids[pending[k].i].includes(v.id)) ids[pending[k].i].push(v.id);
-      if (r.next_page_token) next.push({ ...pending[k], token: String(r.next_page_token) });
+      for (const v of Array.isArray(r.vulns) ? r.vulns : []) {
+        if (!v || typeof v.id !== 'string' || !v.id) throw new Error('OSV.dev listed an advisory without an id');
+        if (!ids[pending[k].i].includes(v.id)) ids[pending[k].i].push(v.id);
+      }
+      if (r.next_page_token !== undefined && r.next_page_token !== null && r.next_page_token !== '') {
+        if (typeof r.next_page_token !== 'string' || r.next_page_token.length > 4096) throw new Error('OSV.dev sent a malformed page token');
+        next.push({ ...pending[k], token: r.next_page_token });
+      }
     });
     pending = next;
   }

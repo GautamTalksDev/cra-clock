@@ -164,7 +164,7 @@ test('issue sync: creates new issues, patches open ones keeping the clock, leave
   assert.equal(writes[0].method, 'PATCH'); assert.equal(writes[0].path, '/repos/o/r/issues/7');
   assert.equal(readState(writes[0].body.body).aware, old, 'the clock never resets on re-runs');
   assert.equal(writes[1].method, 'POST'); assert.deepEqual(writes[1].body.labels, ['cra-clock', 'security']);
-  assert.equal(f.calls.filter((c) => c.url.includes('/issues?')).length, 1);
+  assert.equal(f.calls.filter((c) => c.url.includes('/issues?')).length, 2, 'by label and by the bot as author');
 });
 
 test('fork PRs: a 403 on issue creation degrades to summary-only with a clear note', async () => {

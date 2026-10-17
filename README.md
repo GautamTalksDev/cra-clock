@@ -107,6 +107,7 @@ flowchart LR
     X --> V[CycloneDX VEX<br/>in_triage + evidence]
 ```
 
+- **Folders not searched**: `node_modules`, `.git`, `vendor`, `dist`, `build`, `target`, virtualenvs and `.next`/`.terraform`, at any depth. A lockfile in one of those is not read and not listed.
 - **Lockfiles**: `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `requirements.txt` (`==` pins; other lines make the check partial),
   `poetry.lock`, `Pipfile.lock`, `go.mod`, `Cargo.lock`, `Gemfile.lock`, `composer.lock`, `gradle.lockfile`. go.mod lists the modules it requires; transitive modules missing from an older go.mod (and go.sum) are not read. Entries from git, path or URL sources, replaced Go modules and unpinned requirements are listed as not checked, and the result is then partial, never clean.
 - **Signal, not noise**: only CISA KEV evidence (reliable evidence of exploitation in the wild) starts the clock. High EPSS
@@ -161,7 +162,7 @@ vulnerabilities. `coverage` is `complete`, or `partial` when a lockfile could no
 | `badge` | `false` | `true` or `false`. Write `badge.svg` and `badge.json` to `output-dir` and set the `badge-*` outputs. No extra permission |
 | `badge-branch` | empty | Opt-in. Commit the badge to this branch so a README can show it. Must start with `cra-clock`. Needs `contents: write`. See [README badge](#readme-badge) |
 
-Exit codes: `0` no fail condition (not the same as clean: a stale KEV catalog, no lockfiles or no components also exit 0; read the `kev-status`, `coverage` and `components` outputs or the badge), `1` a `fail-on` condition, incomplete intelligence or partial coverage (an unreadable lockfile or entry, a limit reached), `2` invalid input or an outage
+Exit codes: `0` no fail condition (not the same as clean: no lockfiles or no components also exit 0; read the `kev-status`, `coverage` and `components` outputs or the badge), `1` a `fail-on` condition, incomplete intelligence, a KEV catalog more than 14 days old, or partial coverage (an unreadable lockfile or entry, a limit reached), `2` invalid input or an outage
 (for example, the CISA KEV catalog could not be downloaded, or came back empty; the SBOM, VEX and a report that says
 "Could not confirm exploitation status" are still written).
 
