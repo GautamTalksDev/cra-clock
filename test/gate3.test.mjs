@@ -94,6 +94,10 @@ test('gate 16 Oct round 5: a renamed JSON lockfile over 200 KB is still recognis
 test('gate 16 Oct round 7: an unscored CVE is not a failed EPSS lookup; a malformed row is', async () => {
   const { epss } = await import('../src/intel.mjs');
   const fetcher = async () => Response.json({ data: [{ cve: 'CVE-2024-0002', epss: 'abc' }, { cve: 'CVE-2024-0003', epss: '0.5', percentile: '0.9' }] });
+  const empty = await epss(['CVE-2021-44228'], async () => Response.json({ data: [] }));
+  assert.equal(empty.failed.has('CVE-2021-44228'), true, 'an empty answer is a failed lookup');
+  const cut = await epss(['CVE-2024-0003', 'CVE-2024-0004'], async () => Response.json({ total: 2, data: [{ cve: 'CVE-2024-0003', epss: '0.5' }] }));
+  assert.equal(cut.failed.has('CVE-2024-0004'), true, 'fewer rows than its own total is a failed lookup');
   const m = await epss(['CVE-2024-0001', 'CVE-2024-0002', 'CVE-2024-0003'], fetcher);
   assert.equal(m.failed.has('CVE-2024-0001'), false);
   assert.equal(m.unscored.has('CVE-2024-0001'), true);
