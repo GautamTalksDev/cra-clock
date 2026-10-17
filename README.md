@@ -161,7 +161,7 @@ vulnerabilities. `coverage` is `complete`, or `partial` when a lockfile could no
 | `badge` | `false` | `true` or `false`. Write `badge.svg` and `badge.json` to `output-dir` and set the `badge-*` outputs. No extra permission |
 | `badge-branch` | empty | Opt-in. Commit the badge to this branch so a README can show it. Must start with `cra-clock`. Needs `contents: write`. See [README badge](#readme-badge) |
 
-Exit codes: `0` no fail condition (not the same as clean: a stale KEV catalog, no lockfiles or no components also exit 0; read the `kev-status`, `coverage` and `components` outputs or the badge), `1` a `fail-on` condition or incomplete intelligence, `2` invalid input or an outage
+Exit codes: `0` no fail condition (not the same as clean: a stale KEV catalog, no lockfiles or no components also exit 0; read the `kev-status`, `coverage` and `components` outputs or the badge), `1` a `fail-on` condition, incomplete intelligence or partial coverage (an unreadable lockfile or entry, a limit reached), `2` invalid input or an outage
 (for example, the CISA KEV catalog could not be downloaded, or came back empty; the SBOM, VEX and a report that says
 "Could not confirm exploitation status" are still written).
 

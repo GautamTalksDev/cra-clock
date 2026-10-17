@@ -123,6 +123,13 @@ export async function syncIssues(token, repo, findings, opts, fetcher = fetch) {
     if (batch.length < 100) break;
   }
   const self = existing.some((i) => !isBot(i)) ? await tokenLogin(fetcher, token) : null;
+  if (!self && !existing.some(isBot) && existing.some((i) => i.user && i.user.type === 'Bot')) {
+    // labelled issues were opened by another bot (for example a GitHub App token) and none by a token we can trust: opening new
+    // ones would restart every clock, so nothing is created
+    const e = new Error('cra-clock issues exist but none was opened by github-actions[bot] or this token; use the workflow token (GitHub App tokens are not supported)');
+    e.status = 409;
+    throw e;
+  }
   const byFp = new Map();
   for (const i of existing) {
     if (!isBot(i) && !(self && i.user && i.user.login === self)) continue;
@@ -308,6 +315,7 @@ export async function run({ root = process.env.GITHUB_WORKSPACE || process.cwd()
   // a KEV catalog more than 14 days old cannot vouch for "nothing exploited": the badge, the summary and the outputs all say so
   const stale = !kevUnknown && kevStale(kv.catalogVersion, now);
   let issues = [];
+  let syncError = null;
   const notes = [];
   const token = input('github-token');
   if (token && opts.openIssues && process.env.GITHUB_REPOSITORY) {
@@ -315,9 +323,15 @@ export async function run({ root = process.env.GITHUB_WORKSPACE || process.cwd()
     try {
       issues = await syncIssues(token, process.env.GITHUB_REPOSITORY, findings, { product, runUrl }, fetcher);
     } catch (e) {
-      if (e.status !== 403) throw e;
-      notes.push(FORK_NOTE);
-      log(annotation('warning', FORK_NOTE, 1000));
+      if (e.status === 403) {
+        notes.push(FORK_NOTE);
+        log(annotation('warning', FORK_NOTE, 1000));
+      } else {
+        // the report, summary and badge are still written; the run fails so the missing issue is not silent
+        syncError = `CRA Clock could not sync issues (${plain(String((e && e.message) || e), 160)}). The findings are in this summary; re-run the job to open or update the issues.`;
+        notes.push(syncError);
+        log(annotation('error', syncError, 500));
+      }
     }
   }
   // with the KEV catalog unknown every advisory is incomplete; the summary already says so, and allow-incomplete-intel would not help
@@ -346,6 +360,7 @@ export async function run({ root = process.env.GITHUB_WORKSPACE || process.cwd()
     : !files.length ? 'no lockfiles found' : !comps.length ? 'no components found' : 'no actively exploited vulnerabilities');
   const reasons = [];
   if (kevUnknown) reasons.push(KEV_NOTE);
+  if (syncError) reasons.push(syncError);
   if (opts.failOn !== 'never' && exploited.length) reasons.push('Actively exploited vulnerability in a shipped component. See the CRA Clock issue or job summary.');
   if (opts.failOn === 'likely' && findings.some((f) => f.tier === 'likely')) reasons.push('Vulnerability above the EPSS threshold in a shipped component.');
   if (incomplete.length && !kevUnknown && !opts.allowIncompleteIntel) reasons.push(`Vulnerability intelligence incomplete for ${incomplete.length} advisor${incomplete.length === 1 ? 'y' : 'ies'}: manual review needed (see the job summary). Set allow-incomplete-intel: true to not fail on this.`);

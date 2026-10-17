@@ -25,15 +25,21 @@ export function vex(findings, { tool }) {
     const isCve = /^CVE-/.test(key);
     const e = seen.get(key) || { id: key, source: { name: isCve ? 'NVD' : 'OSV', url: isCve ? `https://nvd.nist.gov/vuln/detail/${key}` : `https://osv.dev/vulnerability/${encodeId(f.vuln.id)}` }, affects: [], analysis: { state: 'in_triage', detail: '' }, properties: [] };
     e.affects.push({ ref: f.component.purl });
-    if (f.tier === 'exploited') e.properties.push({ name: 'cra-clock:actively-exploited', value: 'true (CISA KEV)' });
-    if (f.epss) e.properties.push({ name: 'cra-clock:epss', value: String(f.epss.epss) });
-    if (f.tier === 'intel-incomplete') e.properties.push({ name: 'cra-clock:intel-incomplete', value: 'true (manual review needed)' });
-    e.analysis.detail = f.tier === 'exploited' ? 'Listed in CISA KEV. CRA Article 14 reporting clock started.'
-      : f.tier === 'intel-incomplete' ? `Vulnerability intelligence could not be fetched completely${f.missing && f.missing.length ? ` (${f.missing.join(', ')})` : ''}. Review manually.`
-      : 'Awaiting triage.';
+    const prop = (name, value) => { if (!e.properties.some((x) => x.name === name)) e.properties.push({ name, value }); };
+    if (f.tier === 'exploited') prop('cra-clock:actively-exploited', 'true (CISA KEV)');
+    if (f.epss) prop('cra-clock:epss', String(f.epss.epss));
+    if (f.tier === 'intel-incomplete') prop('cra-clock:intel-incomplete', 'true (manual review needed)');
+    // the most serious finding for this vulnerability decides the detail, whatever order the findings come in
+    const rank = f.tier === 'exploited' ? 2 : f.tier === 'intel-incomplete' ? 1 : 0;
+    if (rank >= (e.rank ?? -1)) {
+      e.rank = rank;
+      e.analysis.detail = rank === 2 ? 'Listed in CISA KEV. CRA Article 14 reporting clock started.'
+        : rank === 1 ? `Vulnerability intelligence could not be fetched completely${f.missing && f.missing.length ? ` (${f.missing.join(', ')})` : ''}. Review manually.`
+        : 'Awaiting triage.';
+    }
     seen.set(key, e);
   }
-  return { bomFormat: 'CycloneDX', specVersion: '1.6', serialNumber: 'urn:uuid:' + uuid(), version: 1, metadata: { timestamp: new Date().toISOString(), tools: { components: [{ type: 'application', name: 'cra-clock', version: tool }] } }, vulnerabilities: [...seen.values()] };
+  return { bomFormat: 'CycloneDX', specVersion: '1.6', serialNumber: 'urn:uuid:' + uuid(), version: 1, metadata: { timestamp: new Date().toISOString(), tools: { components: [{ type: 'application', name: 'cra-clock', version: tool }] } }, vulnerabilities: [...seen.values()].map(({ rank, ...v }) => v) };
 }
 
 /** issue body for one actively exploited finding; the hidden state line keeps the detection time across runs */
@@ -85,8 +91,8 @@ export function issueBody(f, { awareAt, product, runUrl, now = Date.now() }) {
     `<details><summary>Draft: 72 hour notification</summary>`,
     ``,
     ...fenced([
-      `General information: ${plain(f.vuln.summary || k.name, 300)}`,
-      `General nature of the exploit and the vulnerability: [fill in] (for your own triage: severity ${sev || 'n/a'}, EPSS ${epssNum ? epssNum.epss : 'n/a'})`,
+      `General information about the product: ${plain(product, 80)}; affected component ${plain(f.component.name, 120)} ${plain(f.component.version, 60)}`,
+      `General nature of the exploit and the vulnerability: ${plain(f.vuln.summary || k.name || '[fill in]', 300)} (for your own triage: severity ${sev || 'n/a'}, EPSS ${epssNum ? epssNum.epss : 'n/a'})`,
       `Corrective or mitigating measures taken: ${fixed.length ? 'upgrade ' + plain(f.component.name, 120) + ' to ' + fixed.map((x) => plain(x, 64)).join(' or ') : '[fill in]'}${k.action ? '. CISA: ' + plain(k.action, 200) : ''}`,
       `Measures users can take: [fill in]`,
       `Sensitivity of the information: [fill in]`,
@@ -147,7 +153,7 @@ export function summary(findings, components, { files, kevMeta = {}, kevUnknown 
       ? `Scanned ${components.length} components from ${files.length} lockfile${files.length === 1 ? '' : 's'} against OSV and EPSS. The CISA KEV catalog could not be read.`
       : `Scanned ${components.length} components from ${files.length} lockfile${files.length === 1 ? '' : 's'} against OSV, CISA KEV (catalog ${md(kevMeta.catalogVersion, 20)}) and EPSS.`,
     ``,
-    `| Tier | Count |`, `|---|---|`, `| Actively exploited (KEV) | ${kevUnknown ? 'unknown' : ex.length} |`, `| Likely exploited soon (EPSS) | ${li.length} |`, `| Needs manual review (intel incomplete) | ${inc.length} |`, `| Other known advisories | ${findings.length - ex.length - li.length - inc.length} |`,
+    `| Tier | Count |`, `|---|---|`, `| Actively exploited (KEV) | ${kevUnknown ? 'unknown' : ex.length} |`, `| Likely exploited soon (EPSS) | ${li.length} |`, `| Needs manual review (intel incomplete) | ${inc.length} |`, `| Other findings (component and advisory) | ${findings.length - ex.length - li.length - inc.length} |`,
     ``,
   ];
   if (ex.length || li.length) {

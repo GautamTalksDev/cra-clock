@@ -24,7 +24,7 @@ inputs:
     description: EPSS probability from 0 to 1 at or above which a vulnerability counts as likely to be exploited. 0 marks every advisory with an EPSS score as likely.
     default: '0.1'
   allow-incomplete-intel:
-    description: "true or false. If OSV details or EPSS cannot be fetched, affected advisories are listed for manual review and the job fails, unless this is true."
+    description: "true or false. If OSV details or EPSS cannot be fetched, or a lockfile or entry cannot be read, the result is listed for manual review and the job fails, unless this is true."
     default: 'false'
   output-dir:
     description: Where sbom.cdx.json, vex.cdx.json and report.md are written.
@@ -37,7 +37,7 @@ inputs:
     default: ''
 outputs:
   components: { description: Number of components found }
-  exploited: { description: "Number of actively exploited vulnerabilities (CISA KEV), or the word unknown when the KEV catalog could not be read" }
+  exploited: { description: "Number of actively exploited findings (one per component and vulnerability, CISA KEV), or the word unknown when the KEV catalog could not be read" }
   likely: { description: Number of vulnerabilities above the EPSS threshold }
   intel-incomplete: { description: Number of advisories that could not be fully checked and need manual review }
   kev-status: { description: "ok; stale when the CISA KEV catalog is more than 14 days old (exploitation status could not be confirmed); unknown when it could not be read or was empty (the job exits 2)" }

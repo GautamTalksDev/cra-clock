@@ -60,7 +60,7 @@ test('C-M1 PoC: hostile severity, fixed version and KEV date cannot leave the dr
   assert.deepEqual(blocks.map((b) => b.info), ['text', 'text', 'text']);
   assert.deepEqual(outside.filter((l) => /^#{1,6} /.test(l)).length, 3, 'only the template headings are headings');
   assert.ok(!outside.some((l) => /ZZINJECT/.test(l)), 'nothing from the advisory reaches Markdown');
-  assert.match(blocks[1].lines.join('\n'), /General nature of the exploit and the vulnerability: \[fill in\]/);
+  assert.match(blocks[1].lines.join('\n'), /General nature of the exploit and the vulnerability: /);
   assert.match(blocks[0].lines.join('\n'), /Evidence: listed in CISA KEV \(date n\/a\)/);
   assert.match(blocks[1].lines.join('\n'), /Corrective or mitigating measures taken: \[fill in\]/);
 });

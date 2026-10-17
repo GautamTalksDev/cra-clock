@@ -175,7 +175,10 @@ test('fork PRs: a 403 on issue creation degrades to summary-only with a clear no
   assert.deepEqual(r.notes, [FORK_NOTE]);
   assert.match(readFileSync(join(root, 'out', 'report.md'), 'utf8'), /open-issues: false for pull\\_request events/);
   // other GitHub errors still fail loudly
-  await assert.rejects(run({ root, fetcher: fake({ gh: () => new Response('', { status: 500 }) }).fetcher, log: () => {} }), /GitHub GET .* 500/);
+  const r5 = await run({ root, fetcher: fake({ gh: () => new Response('', { status: 500 }) }).fetcher, log: () => {} });
+  assert.equal(r5.fail, true);
+  assert.ok(r5.reasons.some((x) => /could not sync issues/.test(x)), 'other GitHub errors fail the run, with the report still written');
+  assert.ok(readFileSync(join(root, 'out', 'report.md'), 'utf8').includes('could not sync issues'));
 });
 
 test('issue titles: control characters and newlines from advisory data are stripped', () => {
@@ -221,4 +224,19 @@ test('gate 16 Oct round 6: an edited issue body cannot move the clock later than
   const f = fake({ gh: (method, path, body) => { if (method === 'GET') return Response.json(existing); writes.push(body); return Response.json({ number: 7 }); } });
   await syncIssues('t', 'o/r', [exploitedFinding({ fingerprint: 'fp' })], { product: 'p', now: Date.parse('2026-10-10T00:00:00Z') }, f.fetcher);
   assert.equal(readState(writes[0].body).aware, created);
+});
+
+test('gate 16 Oct round 11: issues from another bot (an App token) never lead to duplicates; VEX has one property per kind and the most serious detail', async () => {
+  const { issueBody, vex } = await import('../src/outputs.mjs');
+  const app = { login: 'my-app[bot]', type: 'Bot' };
+  const existing = [{ number: 3, state: 'open', user: app, created_at: '2026-10-01T00:00:00Z', body: issueBody(exploitedFinding({ fingerprint: 'fp' }), { awareAt: '2026-10-01T00:00:00.000Z', product: 'p' }) }];
+  const writes = [];
+  const f = fake({ gh: (method, path) => { if (path === '/user') return new Response('', { status: 403 }); if (method === 'GET') return Response.json(existing); writes.push(method); return Response.json({ number: 9 }, { status: 201 }); } });
+  await assert.rejects(syncIssues('t', 'o/r', [exploitedFinding({ fingerprint: 'fp' })], { product: 'p' }, f.fetcher), /GitHub App tokens are not supported/);
+  assert.equal(writes.length, 0);
+  const a = exploitedFinding({ fingerprint: 'a' }), b = exploitedFinding({ fingerprint: 'b', component: { ...a.component, purl: 'pkg:npm/x@1' } });
+  const v = vex([a, b, { ...a, tier: 'known', fingerprint: 'c' }], { tool: 't' }).vulnerabilities[0];
+  assert.equal(v.properties.filter((p) => p.name === 'cra-clock:actively-exploited').length, 1);
+  assert.match(v.analysis.detail, /Listed in CISA KEV/);
+  assert.equal(v.rank, undefined);
 });
