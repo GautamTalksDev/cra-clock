@@ -168,13 +168,17 @@ test('issue sync: creates new issues, patches open ones keeping the clock, leave
 });
 
 test('fork PRs: a 403 on issue creation degrades to summary-only with a clear note', async () => {
-  Object.assign(process.env, { 'INPUT_GITHUB-TOKEN': 't', GITHUB_REPOSITORY: 'o/r', 'INPUT_FAIL-ON': 'never' });
+  Object.assign(process.env, { 'INPUT_GITHUB-TOKEN': 't', GITHUB_REPOSITORY: 'o/r', 'INPUT_FAIL-ON': 'never', GITHUB_EVENT_NAME: 'pull_request' });
   const root = repo();
   const r = await run({ root, fetcher: fake({ gh: (m) => (m === 'GET' ? Response.json([]) : new Response('{"message":"Resource not accessible by integration"}', { status: 403 })) }).fetcher, log: () => {} });
   assert.deepEqual(r.issues, []);
   assert.deepEqual(r.notes, [FORK_NOTE]);
   assert.match(readFileSync(join(root, 'out', 'report.md'), 'utf8'), /open-issues: false for pull\\_request events/);
   // other GitHub errors still fail loudly
+  process.env.GITHUB_EVENT_NAME = 'schedule';
+  const r403 = await run({ root, fetcher: fake({ gh: (m) => (m === 'GET' ? Response.json([]) : new Response('{}', { status: 403 })) }).fetcher, log: () => {} });
+  assert.equal(r403.fail, true, 'a 403 outside a pull request fails the run');
+  delete process.env.GITHUB_EVENT_NAME;
   const r5 = await run({ root, fetcher: fake({ gh: () => new Response('', { status: 500 }) }).fetcher, log: () => {} });
   assert.equal(r5.fail, true);
   assert.ok(r5.reasons.some((x) => /could not sync issues/.test(x)), 'other GitHub errors fail the run, with the report still written');
